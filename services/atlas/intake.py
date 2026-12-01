@@ -148,6 +148,21 @@ def _fill_blanks(cur, brand_id: int, item: Dict[str, Any]) -> List[str]:
     return filled
 
 
+def _ad_signal(conn, brand_id: int, raw: Dict[str, Any]) -> None:
+    """Live ads seen while discovering (services.meta_ads_signal). Optional and separate: the brand is already
+    committed, so whatever happens here (its DDL commits, an error) can't lose it."""
+    try:
+        from services.meta_ads_signal import save_from_scrape
+        save_from_scrape(conn, brand_id, raw)
+        conn.commit()
+    except Exception as err:  # noqa: BLE001
+        print(f"[Atlas intake] ad signal skipped for {brand_id}: {err}")
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def submit(conn, raw: Dict[str, Any], source: str) -> Dict[str, Any]:
     """One observation -> {'brand_id', 'outcome': created|matched|replayed|rejected, ...}."""
     item = validate(raw, source)
@@ -166,9 +181,6 @@ def submit(conn, raw: Dict[str, Any], source: str) -> Dict[str, Any]:
             filled = _fill_blanks(cur, brand_id, item)
         else:
             brand_id, outcome = _insert(cur, item, raw, source), "created"
-            if source == "meta_ads_library":
-                from services.brand_db_writer import _save_ad_signal
-                _save_ad_signal(cur, conn, brand_id, raw)
         observed = {k: v for k, v in item.items() if v and k != "idempotency_key"}
         if filled:
             observed["filled"] = filled
@@ -177,12 +189,15 @@ def submit(conn, raw: Dict[str, Any], source: str) -> Dict[str, Any]:
                     (brand_id, source, item["source_ref"], item["idempotency_key"], outcome,
                      json.dumps(observed, default=str)))
         cur.execute("RELEASE SAVEPOINT atlas_intake")
+        conn.commit()  # the brand and its observation are stored before anything optional runs
     except Exception as err:  # noqa: BLE001
         try:
             cur.execute("ROLLBACK TO SAVEPOINT atlas_intake")
         except Exception:  # noqa: BLE001  the transaction already ended (nested commit): reject this brand, go on
             conn.rollback()
         return {"outcome": "rejected", "error": f"{type(err).__name__}: {err}"[:300], "brand_name": item["brand_name"]}
+    if outcome == "created" and source == "meta_ads_library":
+        _ad_signal(conn, brand_id, raw)
     out = {"brand_id": brand_id, "outcome": outcome, "brand_name": item["brand_name"]}
     if filled:
         out["filled"] = filled

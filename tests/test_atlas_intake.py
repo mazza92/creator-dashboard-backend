@@ -109,6 +109,40 @@ class IntakeDb(unittest.TestCase):
         self.assertEqual(again["results"][0]["brand_id"], first["results"][0]["brand_id"])
         self.assertEqual(len(self._rows()), 2)
 
+    def test_a_commit_inside_the_ad_signal_step_never_500s_and_keeps_every_brand(self):
+        """Dec 1 regression: the ad-signal table's first-use DDL committed mid-intake, wiping the savepoint;
+        the rollback then raised and the whole batch was a 500 (one brand saved, the rest lost)."""
+        def committing_signal(conn, brand_id, record):
+            conn.commit()
+            return None
+        with mock.patch("services.meta_ads_signal.ensure_table"), \
+                mock.patch("services.meta_ads_signal.save_from_scrape", side_effect=committing_signal):
+            out = I.submit_batch(self.conn, [{"brand_name": "Japanese Taste", "website": "japanesetaste.com",
+                                              "idempotency_key": "a"},
+                                             {"brand_name": "Glow Lab", "website": "glowlab.co",
+                                              "idempotency_key": "b"}], "meta_ads_library")
+        self.assertEqual(out["counts"], {"created": 2})
+        cur = self.conn.cursor()
+        cur.execute("SELECT COUNT(*) FROM brand_sources")
+        self.assertEqual(cur.fetchone()[0], 2)
+
+    def test_a_failing_ad_signal_never_costs_the_brand(self):
+        with mock.patch("services.meta_ads_signal.ensure_table"), \
+                mock.patch("services.meta_ads_signal.save_from_scrape", side_effect=RuntimeError("boom")):
+            out = I.submit_batch(self.conn, [{"brand_name": "Glow Lab", "website": "glowlab.co"},
+                                             {"brand_name": "Other Co", "website": "other.co"}], "meta_ads_library")
+        self.assertEqual(out["counts"], {"created": 2})
+
+    def test_a_broken_insert_is_a_rejection_not_a_500(self):
+        def wiped(cur, item, raw, source):
+            cur.execute("RELEASE SAVEPOINT atlas_intake")  # wipe it like a stray commit would
+            raise RuntimeError("boom")
+        with mock.patch.object(I, "_insert", side_effect=wiped):
+            out = I.submit_batch(self.conn, [{"brand_name": "Glow Lab", "website": "glowlab.co"}], "curated")
+        self.assertEqual(out["results"][0]["outcome"], "rejected")
+        out = I.submit_batch(self.conn, [{"brand_name": "Glow Lab", "website": "glowlab.co"}], "curated")
+        self.assertEqual(out["counts"], {"created": 1})   # the connection is usable again
+
     def test_known_sites(self):
         self.assertEqual(I.known_sites(self.conn), ["cookihaircare.com"])
 
