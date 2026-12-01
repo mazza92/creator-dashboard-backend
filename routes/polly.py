@@ -1704,6 +1704,10 @@ def first_run_done():
         mark_milestone(conn, creator_id, "first_run_done")
         notes["first_run_done"] = utc_iso_now()
         notes["first_run_choice"] = choice
+        # The welcome flow showed brands matched on the niches they picked at signup: those are confirmed, so the
+        # old "What do you post about?" picker never shows again after it (Dec 2026).
+        from services.pitch_facts import CONFIRMED_KEY
+        notes.setdefault(CONFIRMED_KEY, utc_iso_now())
         from services.verification import RETURN_DONE, is_unverified
         if not is_unverified(conn, creator_id):
             mark_milestone(conn, creator_id, RETURN_DONE)  # the welcome after verification shows once

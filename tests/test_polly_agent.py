@@ -140,15 +140,24 @@ class EvidenceDb(unittest.TestCase):
 class AgentHomeShapeTests(unittest.TestCase):
     def test_before_activation(self):
         cards = [{"id": i, "name": f"B{i}"} for i in range(1, 15)]
-        with mock.patch("services.thanos.rank", return_value=mock.Mock(brands=cards)), \
+        plan = {"amount_cents": 100000, "label": "$1,000", "per_week": 87, "per_day": 18, "cap_per_day": 8,
+                "covered_per_week": 40}
+        with mock.patch("services.thanos.rank", return_value=mock.Mock(brands=cards)) as rank, \
+                mock.patch.object(A, "goal_plan", return_value=plan), \
+                mock.patch.object(A, "proof", return_value=["9 of your 14 brands: a direct line to their team"]), \
                 mock.patch.object(A, "evidence", return_value={}), \
-                mock.patch.object(A, "_learned", return_value=None), \
                 mock.patch.object(A, "_rows", return_value=[{"f": 8000}]):
             out = A.agent_home(mock.MagicMock(), 7, {"creator_niches": ["fitness", "wellness"]}, is_pro=False, now=NOW)
+        self.assertEqual(rank.call_args.kwargs["n"], 40)                 # lined up for the goal's week (capped)
         self.assertEqual(out["state"], "ready")
         self.assertEqual(out["headline"], "Let Polly find your next brand deal")
-        self.assertTrue(out["matched"].startswith("14 brands matched to your fitness niche"))
-        self.assertIn("pitches a day from your Gmail", out["sub"])
+        self.assertTrue(out["matched"].startswith("14 brands lined up for your first week"))
+        # Dec 2026: the same numbers as the goal they set at onboarding, and what Autopilot really sends.
+        self.assertIn("Your $1,000 goal needs about 87 pitches a week", out["sub"])
+        self.assertIn("up to 8 a day from your Gmail", out["sub"])
+        self.assertEqual(out["note"], "8 a day covers 40 a week. Switch to 20 a day in Autopilot settings for your full goal.")
+        self.assertEqual(out["funnel"][1], {"value": 87, "label": "a week for your goal"})
+        self.assertEqual(out["proof"], ["9 of your 14 brands: a direct line to their team"])
         self.assertEqual(out["cta"]["chip"]["action"], "unlock_pro")
         self.assertEqual((len(out["next"]), out["next_more"]), (3, 11))
 
@@ -162,12 +171,56 @@ class AgentHomeShapeTests(unittest.TestCase):
                 mock.patch("services.polly_tracker.early_followup_brands", return_value={}), \
                 mock.patch("services.polly_autopilot.settings", return_value={"enabled": True}), \
                 mock.patch.object(A, "_rows", return_value=[]), \
-                mock.patch.object(A, "_learned", return_value=None), \
+                mock.patch.object(A, "goal_plan", return_value={"label": "$1,000"}), \
+                mock.patch.object(A, "proof", return_value=[]), \
                 mock.patch.object(A, "evidence", return_value={}):
             out = A.agent_home(mock.MagicMock(), 7, {}, is_pro=True, now=NOW)
         self.assertEqual(out["state"], "working")
         self.assertEqual(out["headline"], "2 brands opened your kit this week. Glow Lab looked more than once.")
         self.assertEqual(out["goal"]["current"], "negotiation")
+        self.assertEqual(out["goal"]["goal"], "Your goal: $1,000 a month, starting with a first paid collab")
         self.assertEqual([s["label"] for s in out["goal"]["stages"]],
                          ["Discover", "Pitch", "Reply", "Negotiation", "Won"])
         self.assertEqual(out["needs"][0]["actions"][0]["label"], "They contacted me")
+
+
+class GoalPlanTests(unittest.TestCase):
+    def test_same_math_as_the_welcome_flow_and_what_autopilot_sends(self):
+        with mock.patch("services.creator_tracker.get_goal", return_value={"amount_cents": 100000}), \
+                mock.patch("services.creator_tracker.own_rates", return_value={"reply_rate": 0.08, "deal_rate": 0.35}), \
+                mock.patch.object(A, "_rows", return_value=[]):
+            plan = A.goal_plan(mock.MagicMock(), 7)
+        # WelcomeFlow.outreachPlan(100000, 100, 0.08, 0.35): 10 deals, 358 pitches, 83 a week
+        self.assertEqual((plan["per_week"], plan["label"]), (83, "$1,000"))
+        self.assertEqual(plan["cap_per_day"], 8)                          # standard volume: 150 a month
+        self.assertLess(plan["covered_per_week"], plan["per_week"])
+
+    def test_a_volume_picked_by_hand_wins(self):
+        with mock.patch("services.creator_tracker.get_goal", return_value={"amount_cents": 100000}), \
+                mock.patch("services.creator_tracker.own_rates", return_value={"reply_rate": 0.08, "deal_rate": 0.35}), \
+                mock.patch.object(A, "_rows", return_value=[{"monthly_target": 400}]):
+            plan = A.goal_plan(mock.MagicMock(), 7)
+        self.assertEqual(plan["cap_per_day"], 20)
+
+    def test_no_goal(self):
+        with mock.patch("services.creator_tracker.get_goal", return_value=None), \
+                mock.patch("services.creator_tracker.own_rates", return_value={"reply_rate": 0.08, "deal_rate": 0.35}):
+            self.assertIsNone(A.goal_plan(mock.MagicMock(), 7))
+
+
+class ProofTests(unittest.TestCase):
+    def test_only_real_counts(self):
+        ev = {1: {"who": "Creator team inbox · verified", "why": "Replied to 2 creators"},
+              2: {"who": "Marketing inbox", "why": "Confirmed gifting"},
+              3: {"who": "General inbox", "why": None}}
+        A._RATE_CACHE.clear()
+        with mock.patch.object(A, "_rows", return_value=[{"sent": 1200, "opened": 200}]):
+            out = A.proof(mock.MagicMock(), [1, 2, 3], ev)
+        self.assertEqual(out, ["2 of your 3 brands: a direct line to their creator, marketing or PR team (1 verified)",
+                               "2 of them replied to, gifted or looked at creators like you recently",
+                               "1 in 6 brands Polly pitched in the last 60 days opened the creator's kit"])
+
+    def test_small_samples_say_nothing(self):
+        A._RATE_CACHE.clear()
+        with mock.patch.object(A, "_rows", return_value=[{"sent": 100, "opened": 30}]):
+            self.assertEqual(A.proof(mock.MagicMock(), [3], {3: {"who": "General inbox"}}), [])

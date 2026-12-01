@@ -36,10 +36,9 @@ NEXT_ACTION = {
 }
 INBOX_LABEL = {"creator": "Creator team inbox", "marketing": "Marketing inbox", "pr": "PR inbox",
                "person": "Named contact", "generic": "General inbox", "support": "Customer care inbox"}
-# Measured on Newcollab (120 days of creator pitches, Dec 2026). Shown with the live pitch count.
-FACTS = (
-    "Brands with a creator-team inbox reply almost 3× more than info@ addresses, so I pitch those first.",
-)
+RATE_PER_VIDEO = 100     # dollars: the UGC rate the welcome flow's goal step uses (WelcomeFlow.outreachPlan)
+WEEKS_PER_MONTH = 4.3
+MAX_LINED_UP = 40
 
 
 def _now() -> datetime:
@@ -179,6 +178,82 @@ def _brand_rows(cards: List[Dict[str, Any]], ev: Dict[int, Dict], now: datetime)
     return rows
 
 
+# --- Goal plan and proof ---------------------------------------------------------------------------------------
+
+def goal_plan(conn, creator_id: int) -> Optional[Dict[str, Any]]:
+    """The creator's monthly goal as an outreach plan, the same math as the welcome flow's goal step
+    (WelcomeFlow.outreachPlan): deals at the UGC rate, pitches from their reply x deal rates, per week and per day.
+    Plus what Autopilot actually sends for that goal once activated (services.creator_tracker.sync_autopilot_target:
+    the goal sets the standard volume; the 20-a-day plan is picked by hand)."""
+    import math
+    from services.creator_tracker import get_goal, own_rates
+    from services.polly_autopilot import STANDARD_TARGET_MAX, WEEKDAYS, clamp_target, effective_target, sends_per_day
+    try:
+        goal = get_goal(conn, creator_id)
+        rates = own_rates(conn, creator_id)
+    except Exception as err:  # noqa: BLE001
+        print(f"[Polly agent] goal skipped: {err}")
+        conn.rollback()
+        return None
+    if not goal or not goal.get("amount_cents"):
+        return None
+    cents = int(goal["amount_cents"])
+    deals = max(1, math.ceil((cents / 100) / RATE_PER_VIDEO))
+    pitches = math.ceil(deals / max(0.001, float(rates["reply_rate"]) * float(rates["deal_rate"])))
+    per_week = max(1, round(pitches / WEEKS_PER_MONTH))
+    target = min(STANDARD_TARGET_MAX, clamp_target(pitches))
+    manual = _rows(conn, """SELECT monthly_target FROM polly_autopilot
+                            WHERE creator_id = %s AND target_source = 'manual'""", (creator_id,))
+    if manual and manual[0].get("monthly_target"):
+        target = effective_target(manual[0]["monthly_target"])  # a volume they picked by hand wins
+    cap = sends_per_day(target, list(WEEKDAYS))
+    return {"amount_cents": cents, "label": f"${cents // 100:,}", "per_week": per_week,
+            "per_day": max(1, math.ceil(per_week / 5)), "cap_per_day": cap, "covered_per_week": cap * 5}
+
+
+_RATE_CACHE: Dict[str, Any] = {}
+
+
+def _kit_open_rate(conn, now: Optional[datetime] = None) -> tuple:
+    """(pitches sent in 60 days, how many of those brands opened the creator's kit). Platform-wide: cached 1 hour."""
+    now = now or _now()
+    hit = _RATE_CACHE.get("v")
+    if hit and hit[0] > now - timedelta(hours=1):
+        return hit[1]
+    rows = _rows(conn, """
+        SELECT COUNT(*) AS sent, COUNT(o.creator_id) AS opened
+        FROM polly_autopilot_queue q
+        LEFT JOIN (SELECT DISTINCT creator_id, brand_id FROM polly_timeline_events
+                   WHERE event_type = 'portfolio_viewed' AND occurred_at > NOW() - INTERVAL '90 days') o
+          ON o.creator_id = q.creator_id AND o.brand_id = q.brand_id
+        WHERE q.sent_at > NOW() - INTERVAL '60 days' AND q.brand_id IS NOT NULL""", ())
+    r = rows[0] if rows else {}
+    val = (int(r.get("sent") or 0), int(r.get("opened") or 0))
+    _RATE_CACHE["v"] = (now, val)
+    return val
+
+
+def proof(conn, brand_ids: List[int], ev: Dict[int, Dict]) -> List[str]:
+    """Why these brands, from real counts only: direct team contacts, recent creator activity, and how often
+    brands open the kit Polly pitches with (live, last 60 days)."""
+    n = len([i for i in brand_ids if i])
+    out: List[str] = []
+    if n:
+        direct = sum(1 for i in brand_ids if any(k in ((ev.get(i) or {}).get("who") or "")
+                                                 for k in ("Creator team", "Marketing", "PR inbox")))
+        verified = sum(1 for i in brand_ids if "verified" in ((ev.get(i) or {}).get("who") or ""))
+        if direct:
+            out.append(f"{direct} of your {n} brands: a direct line to their creator, marketing or PR team"
+                       + (f" ({verified} verified)" if verified else ""))
+        active = sum(1 for i in brand_ids if (ev.get(i) or {}).get("why"))
+        if active >= MIN_EVIDENCE:
+            out.append(f"{active} of them replied to, gifted or looked at creators like you recently")
+    sent, opened = _kit_open_rate(conn)
+    if sent >= 500 and opened:
+        out.append(f"1 in {max(2, round(sent / opened))} brands Polly pitched in the last 60 days opened the creator's kit")
+    return out
+
+
 # --- Sections --------------------------------------------------------------------------------------------------
 
 def _stages(conn, creator_id: int, tracker: Dict[str, Any]) -> Dict[str, Any]:
@@ -261,13 +336,6 @@ def _today(activity: Dict[str, Any], now: datetime) -> Dict[str, Any]:
     return {"highlights": highlights[:3], "routine": routine[:5], "routine_summary": summary}
 
 
-def _learned(conn) -> Optional[Dict[str, Any]]:
-    rows = _rows(conn, "SELECT COUNT(*) AS n FROM polly_timeline_events WHERE event_type = 'pitch_sent'", ())
-    n = int((rows[0] if rows else {}).get("n") or 0)
-    if n < 1000:
-        return None
-    return {"n": f"{(n // 100) * 100:,}", "text": FACTS[_now().toordinal() % len(FACTS)]}
-
 
 def _plan_per_day() -> Dict[str, int]:
     from services.polly_autopilot import (DEFAULT_FOLLOWUPS, WARMUP_PER_DAY, effective_target,
@@ -287,7 +355,7 @@ def agent_home(conn, creator_id: int, creator: Optional[Dict[str, Any]] = None, 
     fol = _rows(conn, "SELECT COALESCE(followers_count, social_follower_count, 0) AS f FROM creators WHERE id = %s",
                 (creator_id,))
     band = size_band((fol[0] if fol else {}).get("f"))
-    base = {"niches": ", ".join(niches), "learned": _learned(conn)}
+    base = {"niches": ", ".join(niches)}
     if not is_pro:
         return {**base, **_before(conn, creator_id, niches, band, now)}
     return {**base, **_after(conn, creator_id, band, now)}
@@ -296,28 +364,46 @@ def agent_home(conn, creator_id: int, creator: Optional[Dict[str, Any]] = None, 
 def _before(conn, creator_id: int, niches: List[str], band: Optional[str], now: datetime) -> Dict[str, Any]:
     from services.thanos import rank
 
+    plan = goal_plan(conn, creator_id)
+    want = min(MAX_LINED_UP, max(14, plan["per_week"] if plan else 14))
     try:
-        ranking = rank(conn, creator_id, surface="polly", n=14)
+        ranking = rank(conn, creator_id, surface="polly", n=want)
         cards = list(ranking.brands)
     except Exception as err:  # noqa: BLE001
         print(f"[Polly agent] ranking skipped: {err}")
         conn.rollback()
         cards = []
-    plan = _plan_per_day()
+    default = _plan_per_day()
     ev = evidence(conn, [c.get("id") for c in cards], band, now)
     ordered = sorted(cards, key=lambda c: 0 if (ev.get(int(c.get("id") or 0)) or {}).get("why") else 1)
     niche = (niches[0] if niches else "your")
     n = len(cards)
+    cap = plan["cap_per_day"] if plan else default["per_day"]
+    note = ""
+    if plan:
+        sub = (f"Your {plan['label']} goal needs about {plan['per_week']} pitches a week. Once activated, I send up to "
+               f"{cap} a day from your Gmail, follow up for you and tell you when brands show interest.")
+        if plan["covered_per_week"] < plan["per_week"]:
+            note = (f"{cap} a day covers {plan['covered_per_week']} a week. Switch to 20 a day in Autopilot settings "
+                    "for your full goal.")
+        funnel = [{"value": n, "label": "lined up", "hot": True},
+                  {"value": plan["per_week"], "label": "a week for your goal"},
+                  {"value": cap, "label": "a day"}, {"value": 0, "label": "for you to do"}]
+    else:
+        sub = (f"Once activated, I send up to {cap} pitches a day from your Gmail, follow up for you and tell you "
+               "when brands show interest.")
+        funnel = [{"value": n, "label": "lined up", "hot": True}, {"value": cap, "label": "a day"},
+                  {"value": default["followups"], "label": "follow-ups"}, {"value": 0, "label": "for you to do"}]
     return {
         "state": "ready",
         "headline": "Let Polly find your next brand deal",
-        "matched": (f"{n} brands matched to your {niche} niche, your audience size and the brands that answer "
-                    "creators like you.") if n else "",
-        "sub": (f"Once activated, I'll send up to {plan['per_day']} personalised pitches a day from your Gmail "
-                f"(starting with {plan['warmup']} a day while it warms up), follow up automatically and tell you "
-                "when brands show interest."),
-        "funnel": [{"value": n, "label": "lined up", "hot": True}, {"value": plan["per_day"], "label": "a day"},
-                   {"value": plan["followups"], "label": "follow-ups"}, {"value": 0, "label": "for you to do"}],
+        "matched": (f"{n} brands lined up for your first week, matched to your {niche} niche and your audience "
+                    "size.") if n else "",
+        "sub": sub,
+        "note": note,
+        "funnel": funnel,
+        "goal_plan": plan,
+        "proof": proof(conn, [int(c.get("id") or 0) for c in cards], ev),
         "cta": {"label": "Activate my agent · $19/month",
                 "chip": {"id": "unlock_pro", "label": "Activate my agent", "action": "unlock_pro"}},
         "free_alt": {"label": "or send 3 pitches yourself, free",
@@ -385,6 +471,9 @@ def _after(conn, creator_id: int, band: Optional[str], now: datetime) -> Dict[st
     if upcoming:
         live["next"] = f"Next pitch: {upcoming[0].get('brand_name')} · {_when(upcoming[0]['scheduled_for'], now)}"
     stages = _stages(conn, creator_id, tracker)
+    plan = goal_plan(conn, creator_id)
+    if plan:
+        stages["goal"] = f"Your goal: {plan['label']} a month, starting with a first paid collab"
     live["progressing"] = stages["stages"][2]["count"] + stages["stages"][3]["count"]
 
     next_cards = [{"id": q["brand_id"], "brand_name": q.get("brand_name"), "when": q.get("scheduled_for")}
@@ -405,5 +494,6 @@ def _after(conn, creator_id: int, band: Optional[str], now: datetime) -> Dict[st
         "today": _today(day, now),
         "next_title": "Up next",
         "next": _brand_rows(next_cards, ev, now),
+        "proof": proof(conn, [q["id"] for q in next_cards], ev),
         "next_more": max(len(queue) - 3, 0),
     }
