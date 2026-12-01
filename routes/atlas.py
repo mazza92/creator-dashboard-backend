@@ -71,3 +71,60 @@ def admin_brand(brand_id):
         return jsonify({"success": True, "eligibility": json_safe(row)})
     finally:
         conn.close()
+
+
+# --- Intake (workers: Hermes, scrapers, imports) -------------------------------------------------------------------
+# Worker auth is its own key (ATLAS_INTAKE_KEY, header X-Atlas-Key), separate from admin and cron secrets, so a
+# scraper box never holds admin or database credentials.
+
+def _worker_ok():
+    import hmac
+    import os
+
+    from flask import request
+
+    key = os.getenv("ATLAS_INTAKE_KEY") or ""
+    given = request.headers.get("X-Atlas-Key") or ""
+    return bool(key) and hmac.compare_digest(key, given)
+
+
+@atlas_bp.route("/api/atlas/intake", methods=["POST"])
+def intake():
+    """Body: {"source": "meta_ads_library", "brands": [{brand_name, website, contact_email, instagram_handle,
+    tiktok_handle, description, hero_product, category, source_ref, idempotency_key, ...scraper fields}]}
+    (or a single brand object with "source"). Up to 100 brands per call."""
+    import os
+
+    from flask import request
+
+    from routes.polly import json_safe
+    from services.atlas.intake import submit_batch
+
+    if not os.getenv("ATLAS_INTAKE_KEY"):
+        return jsonify({"success": False, "error": "intake not configured (ATLAS_INTAKE_KEY)"}), 503
+    if not _worker_ok():
+        return jsonify({"success": False, "error": "unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    source = str(body.get("source") or "").strip()
+    items = body.get("brands") if isinstance(body.get("brands"), list) else [body]
+    conn = _conn()
+    try:
+        out = submit_batch(conn, items, source)
+        return jsonify({"success": True, **json_safe(out)})
+    finally:
+        conn.close()
+
+
+@atlas_bp.route("/api/atlas/intake/known-sites", methods=["GET"])
+def intake_known_sites():
+    """Site keys of every brand we have, so a scraper skips them before spending on them."""
+    from services.atlas.intake import known_sites
+
+    if not _worker_ok():
+        return jsonify({"success": False, "error": "unauthorized"}), 401
+    conn = _conn()
+    try:
+        sites = known_sites(conn)
+        return jsonify({"success": True, "count": len(sites), "sites": sites})
+    finally:
+        conn.close()
