@@ -3415,3 +3415,20 @@ def cron_nudges():
     if not _cron_authorized():
         return jsonify({"success": False, "error": "unauthorized"}), 401
     return jsonify({"success": True, "sent": 0})
+
+
+@polly_bp.route("/agent", methods=["GET"])
+def agent_home_route():
+    """Polly's home as a brand deal agent (services.polly_agent): before activation what Polly could do, after
+    activation what Polly is doing. Read-only."""
+    from services.polly_agent import agent_home
+
+    creator_id, conn, creator = _creator_auth()
+    if not creator_id:
+        return jsonify({"success": False, "error": "Not authenticated"}), 401
+    try:
+        is_pro = bool((_unlock_balance(creator_id) or {}).get("is_unlimited"))
+        return jsonify({"success": True, "agent": json_safe(agent_home(conn, creator_id, creator, is_pro=is_pro))})
+    finally:
+        if conn:
+            conn.close()
