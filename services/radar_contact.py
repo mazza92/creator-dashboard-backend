@@ -23,9 +23,12 @@ _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 _FILE_TLDS = ("png", "jpg", "jpeg", "gif", "webp", "svg", "css", "js")
-_TIER1 = ("influencer", "creator", "ugc", "ambassador", "partner", "collab", "affiliate", "marketing", "social")
+# UGC first (Dec 2026): the creator team, then marketing / communications, then PR (services.atlas.contacts).
+_TIER1 = ("ugc", "creator", "influencer", "ambassador", "partner", "collab", "affiliate")
+_TIER_MKT = ("marketing", "social", "content", "communications", "comms", "brand", "growth", "digital", "community",
+             "creative")
 _TIER2 = ("pr", "press", "media")
-_TIER3 = ("hello", "hi", "hey", "info", "contact", "team", "community", "support", "care", "help")
+_TIER3 = ("hello", "hi", "hey", "info", "contact", "team", "support", "care", "help")
 _BAD = ("noreply", "no-reply", "donotreply", "privacy", "legal", "careers", "jobs", "hr", "billing", "invoice",
         "orders", "order", "shipping", "wholesale", "returns", "accessibility", "unsubscribe", "abuse", "dmca",
         "webmaster", "postmaster", "accounts", "investor")
@@ -49,11 +52,12 @@ def domain_of(website: Any) -> str:
 
 
 def email_rank(email: str) -> int:
-    """Lower is better: creator/partnership inboxes, then PR, then general. 999 = never use."""
+    """Lower is better: creator / UGC / partnership inboxes, then marketing & communications, then PR, then general.
+    999 = never use."""
     local = email.split("@")[0].lower()
     if any(local == b or local.startswith(b + ".") or local.startswith(b + "-") for b in _BAD):
         return 999
-    for tier, words in ((0, _TIER1), (100, _TIER2), (200, _TIER3)):
+    for tier, words in ((0, _TIER1), (50, _TIER_MKT), (100, _TIER2), (200, _TIER3)):
         for i, word in enumerate(words):
             if word in re.split(r"[._+-]", local) or (tier == 0 and word in local):
                 return tier + i
@@ -115,16 +119,20 @@ def hunter_lookup(*, company: str = "", domain: str = "") -> Tuple[str, str, int
     return found, usable[0]["value"].lower(), hunter_rank(usable[0])
 
 
-_ROLE_WORDS = ("influencer", "creator", "partnership", "social", "community", "brand", "pr ", "public relations",
-               "communications", "marketing")
+# Hunter people by job title / department, UGC first: who runs creators, then marketing & communications, then PR.
+_CREATOR_ROLES = ("influencer", "creator", "ugc", "partnership", "ambassador", "affiliate", "talent")
+_MARKETING_ROLES = ("marketing", "social", "content", "communications", "communication", "brand", "growth",
+                    "community", "creative", "digital")
+_PR_ROLES = ("pr ", "public relations", "press")
 
 
 def hunter_rank(entry: Dict[str, Any]) -> int:
-    """email_rank, lifted for people whose role is marketing / PR / partnerships."""
+    """email_rank, lifted for people whose job is creators (10), marketing / communications (50) or PR (90)."""
     rank = email_rank(entry.get("value") or "")
-    role = f"{entry.get('position') or ''} {entry.get('department') or ''} ".lower()
-    if any(word in role for word in _ROLE_WORDS):
-        rank = min(rank, 50)
+    role = f" {entry.get('position') or ''} {entry.get('department') or ''} ".lower()
+    for lift, words in ((10, _CREATOR_ROLES), (50, _MARKETING_ROLES), (90, _PR_ROLES)):
+        if any(word in role for word in words):
+            return min(rank, lift)
     return rank
 
 

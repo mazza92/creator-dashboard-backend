@@ -1,5 +1,15 @@
 """Atlas contacts: what kind of inbox a brand's contact email is, and whether a pitch may go to it at all.
 
+UGC first (Dec 2026 pivot from PR to UGC): the inbox we want is the team that works with creators. Order, best
+first, used everywhere a contact is chosen (services.radar_contact.email_rank / hunter_rank follow it):
+  1. creator   - UGC, creators, influencers, ambassadors, collabs, partnerships, affiliates
+  2. marketing - marketing, social, content, communications, brand, growth, digital, community
+  3. pr        - PR / press / media (they still pass creator pitches on, so they stay pitchable)
+  4. person    - a named person or other address on the brand's domain
+  5. generic   - info@, hello@, contact@
+  6. support   - customer service
+  7. junk / missing - never pitched
+
 Dec 2026, 120 days of creator pitches by inbox kind: PR / creator / marketing inboxes 1.12% replies, generic
 (info@, hello@) 0.41%, customer support 0.66%. Support and generic inboxes stay pitchable (Thanos already ranks them
 lower via model.inbox_rank, and support answers more than info@). What is never pitchable is an address that can't
@@ -16,8 +26,22 @@ from typing import Optional, Tuple
 
 from services.thanos.model import _CREATOR_INBOX, _GENERIC_INBOX, _SERVICE_INBOX
 
-# Kinds, best first. "junk" is never pitched.
-ROLE, PERSON, GENERIC, SUPPORT, JUNK, MISSING = "role", "person", "generic", "support", "junk", "missing"
+# Kinds, best first. "junk" is never pitched. ROLE_KINDS are the team inboxes that work with creators.
+CREATOR, MARKETING, PR = "creator", "marketing", "pr"
+PERSON, GENERIC, SUPPORT, JUNK, MISSING = "person", "generic", "support", "junk", "missing"
+ROLE_KINDS = (CREATOR, MARKETING, PR)
+ORDER = (CREATOR, MARKETING, PR, PERSON, GENERIC, SUPPORT, JUNK, MISSING)
+
+CREATOR_WORDS = ("ugc", "creator", "creators", "influencer", "influencers", "influence", "ambassador", "ambassadors",
+                 "collab", "collabs", "collaboration", "collaborations", "partnership", "partnerships", "partner",
+                 "partners", "affiliate", "affiliates", "talent-partnerships")
+MARKETING_WORDS = ("marketing", "social", "socialmedia", "content", "communications", "communication", "comms",
+                   "brand", "brands", "growth", "digital", "community", "creative", "events")
+PR_WORDS = ("pr", "press", "media", "publicrelations")
+_CREATOR_LOCAL = re.compile(r"^(%s)([._-].*)?$|^[a-z]*(ugc|creator|influenc|ambassador|collab|partnership)[a-z._-]*$"
+                            % "|".join(CREATOR_WORDS))
+_MARKETING_LOCAL = re.compile(r"^(%s)([._-].*)?$" % "|".join(MARKETING_WORDS))
+_PR_LOCAL = re.compile(r"^(%s)([._-].*)?$" % "|".join(PR_WORDS))
 
 _JUNK_DOMAIN = re.compile(
     r"(^|\.)(sentry\.[a-z.]+|sentry-next\.[a-z.]+|wixpress\.com|example\.(com|org)|domain\.com|email\.com|"
@@ -46,8 +70,12 @@ def classify(email: Optional[str]) -> Tuple[str, str]:
         return JUNK, f"{domain} isn't the brand's own inbox"
     if _JUNK_LOCAL.match(local):
         return JUNK, f"{local}@ never handles creator pitches"
-    if _CREATOR_INBOX.match(local):
-        return ROLE, "PR / creator / marketing inbox"
+    if _CREATOR_LOCAL.match(local):
+        return CREATOR, "creator / UGC / partnerships inbox"
+    if _MARKETING_LOCAL.match(local):
+        return MARKETING, "marketing / social / communications inbox"
+    if _PR_LOCAL.match(local) or _CREATOR_INBOX.match(local):
+        return PR, "PR / press inbox"
     if _SERVICE_INBOX.match(local):
         return SUPPORT, "customer support inbox"
     if _GENERIC_INBOX.match(local):

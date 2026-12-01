@@ -64,7 +64,9 @@ class IdentityTests(unittest.TestCase):
 class ContactTests(unittest.TestCase):
     def test_kinds(self):
         cases = {
-            "pr@glossier.com": C.ROLE, "partnerships@x.co": C.ROLE, "info@x.com": C.GENERIC,
+            "ugc@glossier.com": C.CREATOR, "partnerships@x.co": C.CREATOR, "influencer.team@x.co": C.CREATOR,
+            "creatorpartnerships@x.co": C.CREATOR, "marketing@x.com": C.MARKETING, "comms@x.com": C.MARKETING,
+            "social.media@x.com": C.MARKETING, "pr@glossier.com": C.PR, "press@x.com": C.PR, "info@x.com": C.GENERIC,
             "support@x.com": C.SUPPORT, "jane@brand.com": C.PERSON, "owner@gmail.com": C.PERSON,
             "hello@sentry.zipify.com": C.JUNK, "privacy@x.com": C.JUNK, "careers@x.com": C.JUNK,
             "no-reply@x.com": C.JUNK, "x@newcollab.co": C.JUNK, "help@affilinks.io": C.JUNK,
@@ -74,10 +76,25 @@ class ContactTests(unittest.TestCase):
             self.assertEqual(C.classify(email)[0], kind, email)
 
 
+class UgcFirstRankingTests(unittest.TestCase):
+    """Dec 2026 pivot from PR to UGC: creator team first, then marketing / communications, then PR."""
+
+    def test_atlas_order_and_radar_ranks_agree(self):
+        from services.radar_contact import email_rank, hunter_rank
+        ranked = ["ugc@x.com", "marketing@x.com", "pr@x.com", "hello@x.com"]
+        self.assertEqual([C.classify(e)[0] for e in ranked], [C.CREATOR, C.MARKETING, C.PR, C.GENERIC])
+        ranks = [email_rank(e) for e in ranked]
+        self.assertEqual(ranks, sorted(ranks))
+        self.assertLess(hunter_rank({"value": "ana@x.com", "position": "Influencer Marketing Manager"}),
+                        hunter_rank({"value": "bo@x.com", "department": "communication"}))
+        self.assertLess(hunter_rank({"value": "bo@x.com", "department": "communication"}),
+                        hunter_rank({"value": "cy@x.com", "position": "PR Manager"}))
+
+
 class EligibilityTests(unittest.TestCase):
     def test_a_clean_brand_is_pitchable_whatever_its_ads(self):
         out = E.evaluate(brand(1))
-        self.assertEqual((out["level"], out["reasons"], out["contact_kind"]), (E.PITCHABLE, [], C.ROLE))
+        self.assertEqual((out["level"], out["reasons"], out["contact_kind"]), (E.PITCHABLE, [], C.PR))
 
     def test_support_and_generic_inboxes_stay_pitchable(self):
         # Dec 2026: support 0.66% / generic 0.41% replies. Ranked lower by Thanos, never blocked here.
