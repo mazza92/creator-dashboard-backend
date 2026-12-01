@@ -584,6 +584,18 @@ def draft_pitch(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
         R._record_polly_draft(state.creator_id, pitch["brand_id"], pitch["brand_name"],
                               credit_used=int(pkg.get("credits_used") or 0) > 0)
         state.notes = mark_draft_pending(state.notes, {"id": brand_id, "name": brand_name})
+        if int(pkg.get("credits_used") or 0) > 0 and brand_id and not (state.balance or {}).get("is_unlimited"):
+            # Free creators: writing a pitch only holds its credit; it's spent when the pitch leaves Polly (Gmail
+            # send, Copy / Open email hand-off -> unlock_quota.charge_pending), same as the batch path. Dec 2026:
+            # single pitches (chat "Pitch X", the welcome preview, brand cards) spent it at write time, so a
+            # previewed pitch turned "3 left" into "2 left".
+            try:
+                from services.unlock_quota import mark_pending_send
+                mark_pending_send(state.db().cursor(), state.creator_id, [int(brand_id)])
+                state.db().commit()
+            except Exception as err:  # noqa: BLE001
+                print(f"[Polly] pending-send mark skipped: {err}")
+                state.db().rollback()
     if pitch_has_placeholder(str(pitch.get("body") or "")):
         from services.polly import drop_location_placeholder
         pitch = {**pitch, "body": drop_location_placeholder(pitch.get("body") or ""), "needs_location": False}
