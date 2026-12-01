@@ -163,3 +163,38 @@ class ClientTests(unittest.TestCase):
         self.assertEqual([len(c["brands"]) for c in calls], [100, 50])
         self.assertTrue(calls[0]["brands"][0]["idempotency_key"].startswith("meta_ads_library:b0.com:"))
         self.assertEqual(totals["created"], 150)
+
+
+class SignalTableBeforeSavepointTests(unittest.TestCase):
+    """meta_ads_signal.ensure_table commits; it must run before the per-brand savepoints, never inside one."""
+
+    def test_signal_table_is_ready_before_the_first_brand(self):
+        from unittest import mock
+
+        calls = []
+        with mock.patch.object(I, "ensure_table", lambda conn: calls.append("intake_table")), \
+                mock.patch("services.meta_ads_signal.ensure_table", lambda conn: calls.append("signal_table")), \
+                mock.patch.object(I, "submit", lambda conn, raw, source: calls.append("submit") or
+                                  {"outcome": "created"}):
+            I.submit_batch(mock.MagicMock(), [{"brand_name": "A"}, {"brand_name": "B"}], "meta_ads_library")
+        self.assertEqual(calls, ["intake_table", "signal_table", "submit", "submit"])
+
+    def test_lost_savepoint_rejects_the_brand_instead_of_crashing(self):
+        from unittest import mock
+
+        conn = mock.MagicMock()
+        cur = conn.cursor.return_value
+
+        def execute(sql, *a):
+            if sql.startswith("ROLLBACK TO SAVEPOINT"):
+                raise RuntimeError('savepoint "atlas_intake" does not exist')
+        cur.execute.side_effect = execute
+        with mock.patch.object(I, "validate", lambda raw, source: {
+                "brand_name": "A", "website": "a.com", "tiktok_handle": None, "idempotency_key": "k",
+                "source_ref": None}), \
+                mock.patch.object(I, "_seen", lambda cur, key: None), \
+                mock.patch.object(I, "find_existing", lambda *a: None), \
+                mock.patch.object(I, "_insert", mock.Mock(side_effect=ValueError("boom"))):
+            out = I.submit(conn, {"brand_name": "A"}, "meta_ads_library")
+        self.assertEqual(out["outcome"], "rejected")
+        conn.rollback.assert_called_once()

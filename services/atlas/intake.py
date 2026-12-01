@@ -178,7 +178,10 @@ def submit(conn, raw: Dict[str, Any], source: str) -> Dict[str, Any]:
                      json.dumps(observed, default=str)))
         cur.execute("RELEASE SAVEPOINT atlas_intake")
     except Exception as err:  # noqa: BLE001
-        cur.execute("ROLLBACK TO SAVEPOINT atlas_intake")
+        try:
+            cur.execute("ROLLBACK TO SAVEPOINT atlas_intake")
+        except Exception:  # noqa: BLE001  the transaction already ended (nested commit): reject this brand, go on
+            conn.rollback()
         return {"outcome": "rejected", "error": f"{type(err).__name__}: {err}"[:300], "brand_name": item["brand_name"]}
     out = {"brand_id": brand_id, "outcome": outcome, "brand_name": item["brand_name"]}
     if filled:
@@ -190,6 +193,11 @@ def submit(conn, raw: Dict[str, Any], source: str) -> Dict[str, Any]:
 
 def submit_batch(conn, items: List[Dict[str, Any]], source: str) -> Dict[str, Any]:
     ensure_table(conn)
+    if source == "meta_ads_library":
+        # meta_ads_signal.ensure_table commits on a cold instance. Run it here, before any per-brand savepoint:
+        # a commit inside submit() ends the transaction and drops the "atlas_intake" savepoint (500 on intake).
+        from services.meta_ads_signal import ensure_table as ensure_signal_table
+        ensure_signal_table(conn)
     results = []
     for it in items[:MAX_BATCH]:
         results.append(submit(conn, it if isinstance(it, dict) else {}, source))
