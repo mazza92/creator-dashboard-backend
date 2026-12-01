@@ -182,3 +182,20 @@ def test_board_path_end_to_end_from_a_db_row():
     pub = public_card(ranked[0])
     assert pub["direct_contact"] is True and "hello@glosshouse.com" not in str(pub)
     assert public_card(ranked[1])["direct_contact"] is False
+
+
+
+def test_email_notification_sends_html_through_resend():
+    """SendGrid was never configured, so nothing was sent; these emails go through Resend now."""
+    import opportunities_routes as R
+    with mock.patch("services.resend_mail.send_resend_email", return_value={"success": True}) as send:
+        assert R.send_email_notification("a@b.co", "Hi", "Line 1\nLine <2>") is True
+    to, subject, html = send.call_args.args[:3]
+    assert (to, subject) == ("a@b.co", "Hi")
+    assert "Line 1<br>Line &lt;2&gt;" in html
+
+
+def test_email_notification_reports_a_failed_send():
+    import opportunities_routes as R
+    with mock.patch("services.resend_mail.send_resend_email", return_value={"success": False, "error": "x"}):
+        assert R.send_email_notification("a@b.co", "Hi", "x") is False

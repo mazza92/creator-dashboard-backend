@@ -534,30 +534,22 @@ def send_campaign_email(to_email, kind, **fields):
 
 
 def send_email_notification(to_email, subject, body):
-    """Send email via SendGrid"""
-    try:
-        sendgrid_api_key = os.getenv('SENDGRID_API_KEY')
-        if not sendgrid_api_key:
-            print(f"SendGrid API key not configured, skipping email to {to_email}")
-            return False
+    """Plain-text email to a creator or the team, via Resend (SendGrid was never configured)."""
+    from services.resend_mail import send_resend_email
 
-        response = requests.post(
-            'https://api.sendgrid.com/v3/mail/send',
-            headers={
-                'Authorization': f'Bearer {sendgrid_api_key}',
-                'Content-Type': 'application/json'
-            },
-            json={
-                'personalizations': [{'to': [{'email': to_email}]}],
-                'from': {'email': 'team@newcollab.co', 'name': 'Newcollab'},
-                'subject': subject,
-                'content': [{'type': 'text/plain', 'value': body}]
-            }
-        )
-        return response.status_code in [200, 201, 202]
+    html = (
+        '<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.55">'
+        + html_escape(body).replace('\n', '<br>')
+        + '</div>'
+    )
+    try:
+        result = send_resend_email(to_email, subject, html, tags=[{'name': 'type', 'value': 'opportunity_notification'}])
     except Exception as e:
-        print(f"Error sending email: {str(e)}")
+        print(f"Resend error for {to_email}: {e}")
         return False
+    if not result.get('success'):
+        print(f"Resend skipped/failed for {to_email}: {result.get('error')}")
+    return bool(result.get('success'))
 
 
 # ============================================
@@ -1138,36 +1130,12 @@ def apply_opportunity(opp_id):
 
         conn.commit()
 
-        # Get creator details for email
-        cursor.execute('''
-            SELECT username, followers_count, niche, kit_slug
-            FROM creators
-            WHERE id = %s
-        ''', (creator_id,))
-        creator_info = cursor.fetchone()
-
         cursor.close()
         conn.close()
 
-        # Classic kit applies: platform emails the brand. Email-mode applies only open
-        # the creator's mail app (mailto) on the client — no SendGrid send.
-        if apply_mode == 'kit' and creator_info:
-            notify_to = None
-            if apply_email and _is_real_apply_email(apply_email):
-                notify_to = apply_email
-            elif _is_real_apply_email(opp.get('brand_email')):
-                notify_to = opp.get('brand_email')
-            if notify_to:
-                niche_str = creator_info['niche'] or 'Creator'
-                slug = creator_info['kit_slug'] or creator_info['username']
-                send_email_notification(
-                    notify_to,
-                    f'New application from {creator_info["username"]} for {opp["product_name"]}',
-                    f'{creator_info["username"]} ({creator_info["followers_count"]} followers, {niche_str}) '
-                    f'applied to your opportunity.\n\n'
-                    f'View their media kit: https://app.newcollab.co/kit/{slug}\n\n'
-                    f'Reply to this email to approve or decline.'
-                )
+        # No email to the brand on apply (2026-12-01). Most gigs are scraped listings, so a per-application
+        # email is cold mail from newcollab.co while the domain is being spam-blocked. The application stays
+        # in the app. (This went through SendGrid, which had no API key, so nothing was ever sent.)
 
         new_used = pitches_used + 1
         if not is_pro and new_used >= FREE_MONTHLY_LIMIT:
