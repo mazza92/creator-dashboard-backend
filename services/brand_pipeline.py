@@ -1149,13 +1149,18 @@ def ingest_message(cursor, msg: Dict[str, Any], sender: Optional[Callable] = Non
             """,
             (brand_id,),
         )
+        # The address we wrote to (see send_step). Dec 2026: only the counter moved, so the directory kept
+        # calling a bounced inbox "valid" and creators kept being matched to it. Same address -> bounced.
+        sent_to = (row.get("contact_email") or row.get("brand_email") or "").strip().lower()
         cursor.execute(
             """
             UPDATE pr_brands SET email_bounce_count = COALESCE(email_bounce_count, 0) + 1,
-                email_last_bounced_at = NOW()
+                email_last_bounced_at = NOW(),
+                email_status = CASE WHEN %s <> '' AND LOWER(TRIM(COALESCE(contact_email, ''))) = %s
+                                    THEN 'bounced' ELSE email_status END
             WHERE id = %s
             """,
-            (brand_id,),
+            (sent_to, sent_to, brand_id),
         )
         _set_stage(cursor, row, "bad_contact", "bounce")
     elif intent == "auto_reply":

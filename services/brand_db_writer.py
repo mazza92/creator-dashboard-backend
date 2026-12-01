@@ -143,11 +143,15 @@ def insert_brands_to_pr_brands(
         cursor.execute(
             "SELECT brand_name, website FROM pr_brands WHERE website IS NOT NULL OR brand_name IS NOT NULL"
         )
+        from services.atlas.identity import core_name, site_key
+
+        # services.atlas identity: regional / shop subdomains and spelling variants count as the same brand
+        # (Dec 2026: "Cookihaircare" was inserted next to "Cooki Haircare", "us.brand.com" next to "brand.com").
         for row in cursor.fetchall():
-            name = (row.get("brand_name") or "").strip().lower()
+            name = core_name(row.get("brand_name"))
             if name:
                 existing_names.add(name)
-            domain = _normalize_domain(row.get("website") or "")
+            domain = site_key(row.get("website") or "")
             if domain:
                 existing_domains.add(domain)
         print(
@@ -179,12 +183,12 @@ def insert_brands_to_pr_brands(
                     stats["skipped"] += 1
                     continue
 
-                domain = _normalize_domain(website)
+                domain = site_key(website)
                 if dedupe_by_domain and domain and domain in existing_domains:
                     print(f"[BrandDB] Skipping {brand_name} — domain {domain} exists")
                     stats["skipped"] += 1
                     continue
-                if brand_name.lower() in existing_names:
+                if core_name(brand_name) in existing_names:
                     print(f"[BrandDB] Skipping {brand_name} — name already exists")
                     stats["skipped"] += 1
                     continue
@@ -211,7 +215,8 @@ def insert_brands_to_pr_brands(
                     "source": SOURCE,
                     "source_url": website,
                     "discovered_at": datetime.now(timezone.utc),
-                    "verified_contact": bool(brand.get("contact_email")),
+                    # Scraped, not verified: services.contact_repair sets it once Hunter has checked the inbox.
+                    "verified_contact": False,
                     "accepting_pr": True,
                     "has_application_form": False,
                     "application_method": "DIRECT_LINK",
@@ -247,7 +252,7 @@ def insert_brands_to_pr_brands(
                     stats["inserted"] += 1
                     if domain:
                         existing_domains.add(domain)
-                    existing_names.add(brand_name.lower())
+                    existing_names.add(core_name(brand_name))
 
             except Exception as e:
                 print(f"[BrandDB] ERROR inserting {brand.get('brand_name', 'unknown')}: {e}")

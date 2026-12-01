@@ -28,7 +28,7 @@ from psycopg2.extras import RealDictCursor
 MIN_LIVE_ADS = 2
 LIVE_WITHIN_DAYS = 30
 OK_EMAIL = ("valid", "catch-all")
-CONFIDENT = ("high", "medium")
+CONFIDENT = ("high", "medium", "admin")  # admin: typed by hand in the brand admin
 CHECK_ORDER = ("active_ads", "ugc_style", "category", "inbox", "safety", "real_store")
 # Creator-style ads rank a brand higher and show in its reason; most Meta ads are promo copy, so it isn't required.
 REQUIRED = ("active_ads", "category", "inbox", "safety", "real_store")

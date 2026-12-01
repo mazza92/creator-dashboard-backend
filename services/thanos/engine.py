@@ -127,12 +127,15 @@ def _seed(creator_id: int, salt: str = "") -> str:
     return f"{creator_id}:{date.today().isoformat()}:{salt}"
 
 
-def _contact_sql(require: str) -> str:
+def _contact_sql(require: str, atlas: bool = False) -> str:
     email_ok = (
         "NULLIF(TRIM(b.contact_email), '') IS NOT NULL "
         f"AND COALESCE(LOWER(b.email_status), '') NOT IN {_BAD_EMAIL_STATUSES!r} "
         "AND COALESCE(b.email_bounce_count, 0) = 0"
     )
+    if atlas:
+        # services.atlas: only an inbox Atlas calls pitchable (not junk / missing / not a real store).
+        email_ok += " AND COALESCE(be.level, 'pitchable') = 'pitchable'"
     if require == "email":
         return f"AND {email_ok} AND COALESCE(b.accepting_pr, TRUE)"
     if require == "any":
@@ -141,13 +144,16 @@ def _contact_sql(require: str) -> str:
             "OR COALESCE(roster_demand.is_open, 0) > 0)")
 
 
-def candidates_sql(require: str, *, categories: bool, reach_cap: bool, only_ids: bool, fresh: bool) -> str:
+def candidates_sql(require: str, *, categories: bool, reach_cap: bool, only_ids: bool, fresh: bool,
+                   atlas: bool = False) -> str:
     from services.roster_demand import ROSTER_DEMAND_JOIN, ROSTER_DEMAND_SELECT
     where = [
         "COALESCE(b.status, 'published') = 'published'",
         "NOT (b.id = ANY(%(skip)s))",
         "LOWER(COALESCE(b.category, '')) <> ALL(%(excluded)s)",
     ]
+    if atlas:
+        where.append("COALESCE(be.level, 'pitchable') <> 'hidden'")  # duplicates, unsafe brands
     if categories:
         where.append("(LOWER(COALESCE(b.category, '')) = ANY(%(cats)s) "
                      "OR COALESCE(b.match_niches, ARRAY[]::text[]) && %(cats)s::text[])")
@@ -168,13 +174,35 @@ def candidates_sql(require: str, *, categories: bool, reach_cap: bool, only_ids:
         FROM pr_brands b
         LEFT JOIN brand_ad_signals s ON s.brand_id = b.id
         {ROSTER_DEMAND_JOIN}
+        {"LEFT JOIN brand_eligibility be ON be.brand_id = b.id" if atlas else ""}
         WHERE {' AND '.join(where)}
-          {_contact_sql(require)}
+          {_contact_sql(require, atlas)}
         ORDER BY COALESCE(roster_demand.is_open, 0) DESC,
                  (b.gifting_confirmed_at IS NOT NULL OR COALESCE(s.ugc_style, FALSE)) DESC,
                  md5(concat_ws(':', b.id::text, %(seed)s))
         LIMIT %(limit)s
     """
+
+
+def _atlas_on(conn) -> bool:
+    """Read services.atlas eligibility when enforcement is on and its table exists (the Atlas cron creates it).
+    Read-only check, never raises: without the table Thanos ranks exactly as before."""
+    try:
+        from services.atlas.store import enforced
+        if not enforced() or conn is None or not hasattr(conn, "cursor"):
+            return False
+        cur = conn.cursor()
+        cur.execute("SELECT to_regclass('brand_eligibility') IS NOT NULL")
+        row = cur.fetchone()
+        val = list(row.values())[0] if isinstance(row, dict) else (row[0] if row else False)
+        return bool(val)
+    except Exception as err:  # noqa: BLE001
+        print(f"[Thanos] Atlas eligibility unavailable, ranking without it: {err}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False
 
 
 def _fetch(conn, sql: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -357,6 +385,7 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
         explore = False
         out.starter = True
 
+    atlas = _atlas_on(conn)
     skip = {int(i) for i in exclude_ids or [] if str(i).isdigit()}
     if only_ids is None:  # scoring named brands never hides them
         skip |= set(prof.pitched_ids)
@@ -412,7 +441,7 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
         if shape["only_ids"] and not ids:
             continue
         sql_shape = {k: v for k, v in shape.items() if k != "proven"}
-        rows = _fetch(conn, candidates_sql(cfg["require"], **sql_shape), {
+        rows = _fetch(conn, candidates_sql(cfg["require"], atlas=atlas, **sql_shape), {
             "skip": list(skip | set(picked)) or [0], "excluded": prof.excluded_categories or [_NONE],
             "cats": cats or [_NONE], "cap": cap, "ids": [int(i) for i in ids] or [0],
             "seed": seed, "limit": PER_LEVEL,
@@ -480,7 +509,7 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
 
     if len(picked) < n and max_level >= 5 and prof.repitch_ids and only_ids is None:
         rows = _fetch(conn, candidates_sql(cfg["require"], categories=False, reach_cap=False, only_ids=True,
-                                           fresh=False), {
+                                           fresh=False, atlas=atlas), {
             "skip": list(set(picked)) or [0], "excluded": prof.excluded_categories or [_NONE], "cats": [_NONE],
             "cap": 0, "ids": list(prof.repitch_ids), "seed": seed, "limit": n,
         })
