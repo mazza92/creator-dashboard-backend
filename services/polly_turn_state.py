@@ -79,6 +79,7 @@ class TurnState:
     after_send_empty: bool = False
     paywall_moment: Optional[Dict[str, Any]] = None
     reply_logged: bool = False  # a brand reply (yes, paid, question) was logged this turn
+    reply_brand: Optional[str] = None  # which brand, for the reply-moment line
     tool_log: List[Dict[str, Any]] = field(default_factory=list)
     intent: str = "chat"
     auth_failed: bool = False

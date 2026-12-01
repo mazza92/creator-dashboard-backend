@@ -2268,7 +2268,8 @@ def _reply_moment(state, say, task_chips, chip_id):
         return say, task_chips
     from services.polly_persona import persona_reply_moment
 
-    brand = (state.chip or {}).get("brand_name") if isinstance(state.chip, dict) else None
+    brand = ((state.chip or {}).get("brand_name") if isinstance(state.chip, dict) else None) \
+        or getattr(state, "reply_brand", None)
     state.notes["reply_moment_at"] = utc_iso_now()
     state.paywall_moment = {"moment": "reply"}
     chip = {"id": "unlock_pro", "label": "Get more replies · Pro", "action": "unlock_pro"}

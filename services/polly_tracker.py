@@ -706,6 +706,7 @@ def record_pitch_sent(
     creator_id: int,
     brand: Optional[Dict],
     drafted: bool = False,
+    logged_from: Optional[str] = None,
 ) -> Dict[str, Any]:
     brand = brand or {}
     found = lookup_brand(conn, brand.get("id") or brand.get("brand_id"), brand.get("name") or brand.get("brand_name"))
@@ -729,7 +730,7 @@ def record_pitch_sent(
         "pitch_sent" if not drafted else "pitch_drafted",
         f"Pitch sent · {name}" if not drafted else f"Pitch drafted · {name}",
         brand_id=brand_id, task_id=parent,
-        event_data={"brand_name": name},
+        event_data={"brand_name": name, **({"logged_from": logged_from} if logged_from else {})},
     )
     if existing:
         return {"task_id": parent, "brand_id": brand_id, "created_followups": False}
@@ -1185,17 +1186,24 @@ def apply_lifecycle_intent(
     chips: List[Dict] = []
 
     if intent in NEEDS_CONTACT_INTENTS and not contact_logged(conn, creator_id, brand_id, name):
-        return {
-            "intent": intent,
-            "action": "needs_sent_first",
-            "say_hint": f"Did your **{name}** pitch go out from your email first? "
-                        "Once I log the send, I'll log their reply.",
-            "chips": [{"id": "sent_first", "label": f"Yes, I sent {name}", "action": "chat",
-                       "brand_id": brand_id, "brand_name": name}],
-            "brand_id": brand_id,
-            "brand_name": name,
-            "unmark_pitched": False,
-        }
+        if intent in REPLY_INTENTS and parsed.get("source") == "creator" and (brand_id or name != "this brand"):
+            # Dec 2026: creators told Polly "I heard back from XPN" / "Bubble accepted me" and were asked to confirm
+            # a send first, at the exact moment a reply keeps them. A reply the creator reports proves the pitch
+            # reached the brand, whether it went out from Newcollab, their own email, a DM or a form: log that
+            # send, then the reply below. (Shipped / still quiet keep the check: those need a real send.)
+            record_pitch_sent(conn, creator_id, {"id": brand_id, "name": name}, logged_from="reported_with_reply")
+        else:
+            return {
+                "intent": intent,
+                "action": "needs_sent_first",
+                "say_hint": f"Did your **{name}** pitch go out from your email first? "
+                            "Once I log the send, I'll log their reply.",
+                "chips": [{"id": "sent_first", "label": f"Yes, I sent {name}", "action": "chat",
+                           "brand_id": brand_id, "brand_name": name}],
+                "brand_id": brand_id,
+                "brand_name": name,
+                "unmark_pitched": False,
+            }
 
     if intent in REPLY_INTENTS and _same_reply_logged_recently(conn, creator_id, brand_id, intent):
         return {
@@ -2026,7 +2034,7 @@ def apply_task_chip(
             "is_followup": True,
         }
 
-    if chip_id in ("line_up", "line_up_more", "walk_kit", "more_brands"):
+    if chip_id in ("line_up", "line_up_more", "walk_kit", "more_brands", "not_a_fit"):
         return {
             "ok": True,
             "route": "coach_portfolio" if chip_id == "walk_kit" else "suggest_brands",

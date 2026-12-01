@@ -178,19 +178,35 @@ class EditPitchToolTests(_Patched):
 
 
 class StatusGateTests(_Patched):
-    def test_reply_without_a_send_asks_first(self):
-        state = make_state(user_text="Gisou said they're interested")
+    def test_shipped_without_a_send_asks_first(self):
+        state = make_state(user_text="Gisou shipped my package")
         with patch.object(tracker, "contact_logged", return_value=False), \
                 patch.object(tracker, "create_task") as create, \
                 patch.object(tracker, "add_event") as event, \
                 patch.object(tracker, "log_intent"), \
                 patch.object(tools, "find_brand", return_value={"id": 5, "name": "Gisou EU"}):
-            res = tools.run_tool(state, "log_brand_update", {"event": "replied_interested", "brand_name": "Gisou"})
+            res = tools.run_tool(state, "log_brand_update", {"event": "pr_shipped", "brand_name": "Gisou"})
         self.assertEqual(res["status"], "needs_sent_first")
         create.assert_not_called()
         event.assert_not_called()
-        self.assertEqual(state.notes["pending_brand_update"]["event"], "replied_interested")
+        self.assertEqual(state.notes["pending_brand_update"]["event"], "pr_shipped")
         self.assertIn("go out from your email", template_reply(state))
+
+    def test_reply_the_creator_reports_is_logged_without_asking(self):
+        """Dec 2026: "I heard back from XPN" was met with "did that pitch go out first?". A reply proves the send."""
+        sent = []
+        with patch.object(tracker, "contact_logged", return_value=False), \
+                patch.object(tracker, "record_pitch_sent",
+                             side_effect=lambda conn, cid, brand, **kw: sent.append((brand, kw)) or {}), \
+                patch.object(tracker, "_same_reply_logged_recently", return_value=False), \
+                patch.object(tracker, "close_tasks"), patch.object(tracker, "create_task", return_value=1), \
+                patch.object(tracker, "add_event"), patch.object(tracker, "_open_tasks", return_value=[]):
+            out = tracker.apply_lifecycle_intent(MagicMock(), 7, {"intent": "brand_replied_interested",
+                                                                   "source": "creator"},
+                                                 {"id": 5, "name": "Gisou EU"})
+        self.assertNotEqual(out["action"], "needs_sent_first")
+        self.assertEqual(sent[0][0]["id"], 5)
+        self.assertEqual(sent[0][1]["logged_from"], "reported_with_reply")
 
     def test_send_then_logs_the_pending_reply(self):
         state = make_state(user_text="Yes, I sent Gisou EU",
@@ -210,6 +226,7 @@ class StatusGateTests(_Patched):
         self.assertNotIn("pending_brand_update", state.notes)
 
     def test_apply_lifecycle_intent_blocks_without_contact(self):
+        # Not reported by the creator (no source): still needs a logged send.
         with patch.object(tracker, "contact_logged", return_value=False), \
                 patch.object(tracker, "close_tasks") as close:
             out = tracker.apply_lifecycle_intent(MagicMock(), 7, {"intent": "brand_replied_interested"},
@@ -334,3 +351,26 @@ class OneIdeaPerPitchTests(unittest.TestCase):
             firsts.add(payloads[-1]["video_idea"])
         self.assertNotIn("idea_suggestions", payloads[-1])
         self.assertGreater(len(firsts), 1)
+
+
+class FollowupNotYetOnTrackerTests(unittest.TestCase):
+    """Dec 2026: kit opens land the day of the pitch, and the Tracker's Follow up there was a dead tap."""
+
+    def test_follow_up_opens_four_days_after_the_last_email(self):
+        from datetime import datetime, timedelta, timezone
+        from services.creator_tracker import _followup_opens
+        now = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+        self.assertEqual(_followup_opens({"_last_sent": now - timedelta(days=1)}, now), now + timedelta(days=3))
+        self.assertIsNone(_followup_opens({"_last_sent": now - timedelta(days=5)}, now))
+        self.assertIsNone(_followup_opens({}, now))
+
+
+class ReplyMomentNamesTheBrandTests(unittest.TestCase):
+    def test_typed_reply_names_the_brand_in_the_pro_line(self):
+        from types import SimpleNamespace
+        from routes.polly import _reply_moment
+        state = SimpleNamespace(reply_logged=True, reply_brand="XPN", paywall=False,
+                                balance={"is_unlimited": False}, notes={}, chip={}, paywall_moment=None)
+        say, chips = _reply_moment(state, "Nice, logged.", [], None)
+        self.assertIn("XPN", say)
+        self.assertEqual(chips[-1]["action"], "unlock_pro")

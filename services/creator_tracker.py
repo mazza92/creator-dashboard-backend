@@ -408,6 +408,18 @@ def _fmt_day(dt) -> str:
     return f"{dt.strftime('%a')} {dt.day} {dt.strftime('%b')}" if dt else ""
 
 
+FOLLOWUP_GAP = timedelta(days=4)  # same window as services.polly_tracker.FOLLOWUP_GAP
+
+
+def _followup_opens(card: Dict[str, Any], now: datetime) -> Optional[datetime]:
+    """When a follow-up to this brand opens, if that's still ahead (4 days after the last email out)."""
+    last = card.get("_last_sent")
+    if not last:
+        return None
+    ready = last + FOLLOWUP_GAP
+    return ready if ready > now else None
+
+
 def _queue_rows(conn, creator_id: int) -> List[Dict[str, Any]]:
     cur = _cur(conn)
     cur.execute("""SELECT q.id, q.brand_id, q.brand_name, q.status, q.scheduled_for, q.sent_at, q.followups_sent,
@@ -1312,6 +1324,12 @@ def build_tracker(conn, creator_id: int, now: Optional[datetime] = None) -> Dict
     calendar: List[Dict[str, Any]] = []
     autopilot_on = _autopilot_on(conn, creator_id)
 
+    def _mark_sent(c, *when):
+        for w in when:
+            w = _aware(w) if w else None
+            if w and (not c.get("_last_sent") or w > c["_last_sent"]):
+                c["_last_sent"] = w
+
     def card(bid, name, logo=None, category=None):
         c = cards.get(bid)
         if not c:
@@ -1338,6 +1356,7 @@ def build_tracker(conn, creator_id: int, now: Optional[datetime] = None) -> Dict
                 c["next"] = ({"label": f"Follow-up {_fmt_day(due)}", "date": _aware(due).date().isoformat()} if due
                              else {"label": "Waiting for a reply"})
             sent = _aware(q["sent_at"])
+            _mark_sent(c, sent, q.get("followup_sent_at"))
             calendar.append({"date": sent.date().isoformat(), "kind": "sent", "brand_id": bid,
                              "brand_name": c["brand_name"], "label": "Pitch sent"})
             if q.get("followup_status") in ("scheduled", "headsup") and q.get("followup_due_at"):
@@ -1373,6 +1392,7 @@ def build_tracker(conn, creator_id: int, now: Optional[datetime] = None) -> Dict
             c["column"] = "followed_up" if int(p.get("followup_count") or p.get("follow_up_count") or 0) else "pitched"
             c["next"] = {"label": "Waiting for a reply"}
             if p.get("pitched_at"):
+                _mark_sent(c, p.get("pitched_at"))
                 calendar.append({"date": _aware(p["pitched_at"]).date().isoformat(), "kind": "sent", "brand_id": bid,
                                  "brand_name": c["brand_name"], "label": "Pitch sent"})
         for col, kind, label in (("expected_delivery", "ship", "Box arrives"), ("content_deadline", "post", "Post video")):
@@ -1398,8 +1418,15 @@ def build_tracker(conn, creator_id: int, now: Optional[datetime] = None) -> Dict
     for bid, c in cards.items():
         n = int(c.get("kit_views") or 0)
         if n and c["column"] in ("pitched", "followed_up"):
-            c["next"] = {"label": f"Opened your kit{' ' + str(n) + '×' if n > 1 else ''} · follow up now",
-                         "your_move": bid not in fu_scheduled, "action": "followup"}
+            opens = _followup_opens(c, now)
+            if opens:
+                # Dec 2026: opens usually come the day of the pitch; "follow up now" there was a dead tap
+                # (Polly answers "too soon"). Say when it opens instead.
+                c["next"] = {"label": f"Opened your kit{' ' + str(n) + '×' if n > 1 else ''} · follow-up "
+                                      f"{_fmt_day(opens)}", "date": opens.date().isoformat()}
+            else:
+                c["next"] = {"label": f"Opened your kit{' ' + str(n) + '×' if n > 1 else ''} · follow up now",
+                             "your_move": bid not in fu_scheduled, "action": "followup"}
     view_events = _kit_view_events(conn, creator_id, now - timedelta(days=30))
     seen_day = {}
     for e in view_events:
@@ -1419,6 +1446,9 @@ def build_tracker(conn, creator_id: int, now: Optional[datetime] = None) -> Dict
         r = recent.setdefault(bid, {"brand_id": bid, "brand_name": e.get("brand_name") or "A brand", "count": 0,
                                     "last_at": at.isoformat(), "when": _ago_label(at, now),
                                     "replied": bid in replies or bid in deal_by_brand})
+        opens = _followup_opens(cards.get(bid) or {}, now)
+        if opens:
+            r["followup_on"] = _fmt_day(opens)  # the Tracker shows this instead of a Follow up link
         r["count"] += 1
     recent_views = sorted(recent.values(), key=lambda r: r["last_at"], reverse=True)
     opened_month = len({int(e["brand_id"]) for e in view_events if _aware(e["occurred_at"]) >= m_start})
@@ -1462,6 +1492,9 @@ def build_tracker(conn, creator_id: int, now: Optional[datetime] = None) -> Dict
         if not any(e.get("hot") for e in calendar):
             calendar.append({"date": now.date().isoformat(), "kind": "hot", "brand_id": hot_id,
                              "brand_name": cards[hot_id]["brand_name"], "label": "Hot today", "hot": True})
+
+    for c in cards.values():
+        c.pop("_last_sent", None)  # internal: a datetime, not for the payload
 
     # Free plan: lined-up brands beyond the remaining free pitches show as locked ("Sends on Pro").
     if left is not None:
