@@ -577,3 +577,26 @@ class BrandListFixesDec2026(_Patched):
         with patch("services.thanos.rank", return_value=_ranking([self._b(1)], note="close to your niche", level=1)):
             res = tools.run_tool(free, "suggest_brands", {})
         self.assertEqual(res["match_note"], "close to your niche")
+
+
+class SinglePitchHoldsCreditTests(_Patched):
+    """Dec 2026: a single pitch (chat "Pitch X", the welcome preview, brand cards) only holds a free credit; it's
+    spent when the pitch leaves Polly. It used to be spent at write time ("3 left" -> "2 left" on a preview)."""
+
+    def _draft(self, balance, credits_used):
+        state = make_state(user_text="pitch Secretlab", balance=balance)
+        code, pkg = _pkg("Secretlab", 47)
+        pkg = dict(pkg, credits_used=credits_used)
+        with patch.object(routes_polly, "_invoke_generate_pr_package", return_value=(code, pkg)), \
+                patch("services.unlock_quota.mark_pending_send") as mark:
+            res = tools.run_tool(state, "draft_pitch", {"brand_name": "Secretlab", "brand_id": 47})
+        self.assertEqual(res["status"], "drafted")
+        return mark
+
+    def test_free_creator_pitch_is_held_not_spent(self):
+        mark = self._draft({"remaining": 3, "limit": 3, "is_unlimited": False}, 1)
+        self.assertEqual(mark.call_args.args[1:], (7, [47]))
+
+    def test_pro_and_no_credit_leave_nothing_pending(self):
+        self._draft({"is_unlimited": True}, 1).assert_not_called()
+        self._draft({"remaining": 3, "limit": 3, "is_unlimited": False}, 0).assert_not_called()
