@@ -525,3 +525,55 @@ class ChatRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BrandListFixesDec2026(_Patched):
+    """Polly audit, Dec 2026: Not a fit brought the same brands back, open rosters led every list, and Pro
+    creators were told their niche was exhausted."""
+    B = {"id": 1, "name": "B1", "slug": "b1", "category": "beauty", "roster_is_open": 0, "thanos_level": 0}
+
+    def _b(self, i, **kw):
+        return dict(self.B, id=i, name=f"B{i}", slug=f"b{i}", **kw)
+
+    def test_not_a_fit_keeps_the_batch_out_for_good(self):
+        state = make_state(chip={"id": "not_a_fit"}, user_text="Not a fit. Show me other brands",
+                           notes={"shown_brand_ids": [1, 2, 3], "last_batch_ids": [1, 2, 3]})
+        with patch("services.thanos.rank", side_effect=[_ranking([]), _ranking([self._b(4)])]) as rank:
+            tools.run_tool(state, "suggest_brands", {})
+        for call_ in rank.call_args_list:
+            self.assertTrue({1, 2, 3} <= set(call_.kwargs["exclude_ids"]))
+        self.assertEqual(state.notes["passed_brand_ids"], [1, 2, 3])
+        self.assertEqual(state.notes["last_batch_ids"], [4])
+
+    def test_typed_complaint_counts_as_not_a_fit(self):
+        state = make_state(user_text="bro you keep showing me the same 3 brands", notes={"last_batch_ids": [5, 6]})
+        with patch("services.thanos.rank", return_value=_ranking([self._b(7)])):
+            tools.run_tool(state, "suggest_brands", {})
+        self.assertEqual(state.notes["passed_brand_ids"], [5, 6])
+
+    def test_plain_show_more_never_repeats_the_batch_on_screen(self):
+        state = make_state(user_text="Show me other brands",
+                           notes={"shown_brand_ids": [1, 2, 3, 4], "last_batch_ids": [3, 4]})
+        with patch("services.thanos.rank", side_effect=[_ranking([]), _ranking([self._b(1), self._b(2)])]) as rank:
+            res = tools.run_tool(state, "suggest_brands", {})
+        self.assertTrue({3, 4} <= set(rank.call_args.kwargs["exclude_ids"]))
+        self.assertTrue(res["repeated"])
+        self.assertNotIn("passed_brand_ids", state.notes)   # browsing on isn't a no
+
+    def test_at_most_two_open_rosters_lead_and_only_in_their_categories(self):
+        live = [self._b(i, roster_is_open=1) for i in (11, 12, 13)]
+        off = self._b(14, roster_is_open=1, category="baby")
+        cards = [{**self._b(1), "source": "matched"}] + [{**r, "source": "recruiting"} for r in [*live, off]]
+        rows = tools._live_lead(cards, ["beauty"])
+        self.assertEqual([r["id"] for r in rows], [11, 12, 1, 13, 14])
+
+    def test_pro_never_hears_exhausted(self):
+        pro = make_state(balance={"is_unlimited": True})
+        with patch("services.thanos.rank", return_value=_ranking([self._b(1)], note="close to your niche", level=1)):
+            res = tools.run_tool(pro, "suggest_brands", {})
+        self.assertNotIn("match_note", res)
+        self.assertIn("never say exhausted", res["note"])
+        free = make_state()
+        with patch("services.thanos.rank", return_value=_ranking([self._b(1)], note="close to your niche", level=1)):
+            res = tools.run_tool(free, "suggest_brands", {})
+        self.assertEqual(res["match_note"], "close to your niche")

@@ -409,9 +409,15 @@ class TrackerDb(unittest.TestCase):
         self.conn.commit()
         out = ct.build_tracker(self.conn, 7, now=NOW)
         cards = {c["brand_id"]: c for col in out["columns"] for c in col["cards"]}
-        self.assertEqual(cards[1]["next"]["label"], "Opened your kit 2× · follow up now")
-        self.assertFalse(cards[1]["next"]["your_move"])            # Autopilot follows up already
-        self.assertTrue(cards[2]["next"]["your_move"])             # sent by hand: the creator's move
+        # Sent 3 days ago: the follow-up isn't due yet, so no "follow up now" (Dec 2026: a dead tap).
+        opens = ct._fmt_day(NOW - timedelta(days=3) + timedelta(days=4))
+        self.assertEqual(cards[1]["next"]["label"], f"Opened your kit 2× · follow-up {opens}")
+        self.assertFalse(cards[1]["next"].get("your_move"))
+        self.assertEqual(cards[2]["next"]["label"], "Opened your kit · follow up now")
+        self.assertTrue(cards[2]["next"]["your_move"])             # sent by hand, day 4: the creator's move
+        self.assertEqual(out["recent_views"][0]["followup_on"], opens)
+        self.assertNotIn("followup_on", out["recent_views"][1])
+        self.assertNotIn("_last_sent", cards[1])
         views = [e for e in out["calendar"] if e["kind"] == "view"]
         self.assertIn({"date": NOW.date().isoformat(), "kind": "view", "brand_id": 1, "brand_name": "Glow Co",
                        "label": "Opened your kit 2×"}, views)

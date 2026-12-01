@@ -214,6 +214,50 @@ def _thanos_cards(state: TurnState, surface: str, n: int, exclude: set):
     return ranking, rows
 
 
+_NOT_A_FIT_RE = re.compile(
+    r"(?i)\b(not (a |the right )?fit|not for me|don'?t (like|want) (these|those|them)|same (\d+ |three )?brands"
+    r"|showing me the same|none of (these|those|them))\b")
+LIVE_LEAD_MAX = 2  # open-roster brands that may jump to the top of one batch
+
+
+def _passed_ids(notes: Dict[str, Any]) -> List[int]:
+    out = []
+    for raw in (notes or {}).get("passed_brand_ids") or []:
+        try:
+            out.append(int(raw))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _note_not_a_fit(state: TurnState) -> None:
+    """"Not a fit? Show me 3 other brands" (or "you keep showing me the same brands"): the batch on screen is
+    a no. Dec 2026: those brands came straight back once the fresh ones ran out (one creator tapped Not a fit 3
+    times and got the same 3 brands each time). They stay out of Polly's suggestions from now on."""
+    chip_id = (state.chip or {}).get("id") if isinstance(state.chip, dict) else None
+    if chip_id != "not_a_fit" and not _NOT_A_FIT_RE.search(state.user_text or ""):
+        return
+    last = [int(i) for i in (state.notes.get("last_batch_ids") or []) if str(i).isdigit()]
+    if last:
+        passed = [i for i in _passed_ids(state.notes) if i not in last] + last
+        state.notes["passed_brand_ids"] = passed[-200:]
+
+
+def _live_lead(rows: List[Dict[str, Any]], picked: List[str]) -> List[Dict[str, Any]]:
+    """Open rosters lead the batch only in a category the creator picked, and at most LIVE_LEAD_MAX of them.
+    Dec 2026: every open roster jumped to the top of every batch, so the same few gifting lists (Trees & Hugs,
+    Mind Sprouts, 4moms; Activeskin to 38 creators in 4 days) led everyone's list. Thanos order holds otherwise."""
+    own = {str(c).lower() for c in picked or []}
+    lead, rest = [], []
+    for r in rows:
+        live = (r or {}).get("source") in _LIVE_SOURCES
+        if live and len(lead) < LIVE_LEAD_MAX and (not own or str(r.get("category") or "").lower() in own):
+            lead.append(r)
+        else:
+            rest.append(r)
+    return lead + rest
+
+
 def suggest_brands(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
     from services.niche_check import conflict as niche_conflict
     from services.niche_check import mark_asked, question
@@ -235,19 +279,23 @@ def suggest_brands(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
     surface = "first_matches" if first else "polly"
     cap = 3 if first else 6
     pending = (state.notes.get("pending_pitch") or {}) if isinstance(state.notes.get("pending_pitch"), dict) else {}
-    held = set(drafted_brand_ids(state.notes)) | ({_int(pending.get("id"))} - {None})
+    _note_not_a_fit(state)
+    held = set(drafted_brand_ids(state.notes)) | ({_int(pending.get("id"))} - {None}) | set(_passed_ids(state.notes))
     # Brands already shown stay out, so "show me other brands" always brings new ones.
     ranking, rows = _thanos_cards(state, surface, cap + 2, held | set(shown_brand_ids(state.notes)))
     repeated = False
     if not rows:
         # Every brand Thanos can find was already shown: bring back the unpitched ones, oldest shown first.
-        ranking, rows = _thanos_cards(state, surface, cap + 2, held)
+        # Never the batch that's on screen right now: that's what they asked to replace.
+        last = {int(i) for i in (state.notes.get("last_batch_ids") or []) if str(i).isdigit()}
+        ranking, rows = _thanos_cards(state, surface, cap + 2, held | last)
         rows = sorted(rows, key=lambda b: _shown_rank(b, state.notes))
         repeated = bool(rows)
     hydrated = _routes()._hydrate_brand_cards(rows)
     rows = filter_brands_by_prefs(hydrated, state.notes) or hydrated
-    # Live rosters lead (a product section, not matching); Thanos order holds inside each group.
-    rows = sorted(rows, key=lambda b: 0 if (b or {}).get("source") in _LIVE_SOURCES else 1)[:cap]
+    # A couple of live rosters in their own categories lead; Thanos order holds for the rest.
+    picked = list(getattr(getattr(ranking, "profile", None), "roster_categories", None) or [])
+    rows = _live_lead(rows, picked)[:cap]
     if not rows:
         return {
             "ok": True,
@@ -257,15 +305,22 @@ def suggest_brands(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
         }
     state.brands = rows
     state.notes = mark_shown_brands(state.notes, rows)
+    state.notes["last_batch_ids"] = [int(r["id"]) for r in rows if str((r or {}).get("id") or "").isdigit()]
     out = {
         "ok": True,
         "brands": [brand_card(r) for r in rows],
         "cards_shown": True,
         "live_rosters": sum(1 for r in rows if r.get("source") in _LIVE_SOURCES),
     }
+    pro = bool((state.balance or {}).get("is_unlimited"))
     if repeated:
         out["repeated"] = True
         out["note"] = "These brands were shown before and are still unpitched. The cards are on screen."
+    elif pro and (getattr(ranking, "niche_short", False) or ranking.note):
+        # Dec 2026: paying creators heard "we've exhausted your niche" / "we've widened the search" on most
+        # "show me more" turns. On Pro the supply is our problem, not theirs: introduce the cards, nothing else.
+        out["note"] = ("Introduce these cards as their next brands. Don't comment on how many brands are left, "
+                       "and never say exhausted, used up, gone through, widened or wider.")
     elif getattr(ranking, "niche_short", False):
         out["niche_short"] = True
         out["note"] = ("These are all the brands in their niche with a working inbox right now. Say so in one "
@@ -1364,6 +1419,7 @@ def log_brand_update(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
                 "explain": "This reply was already on their Timeline; nothing new was logged. Don't log it again."}
     if intent in ("brand_replied_interested", "brand_replied_question"):
         state.reply_logged = True
+        state.reply_brand = (brand or {}).get("name") or state.reply_brand
     if intent == "pitch_not_sent" and brand:
         state.notes = unmark_pitched(state.notes, brand)
     state.add_chips(result.get("chips") or [])
