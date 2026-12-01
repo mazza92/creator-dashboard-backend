@@ -13,6 +13,10 @@ Steps, the same for every surface:
      L2 their niches, any size (out-of-reach brands score low)
      L5 brands they pitched 60+ days ago, no reply, no "no": a follow-up, not a first pitch
    Never another niche: a short list says so (Ranking.niche_short) instead of filling up with off-niche brands.
+   Starters (a new Pro creator before their first reply or 40th pitch, services.thanos.starter) get one more
+   step first: brands in their niches that answered creators on Newcollab or opened a creator's kit (Dec 2026:
+   replies alone exist only in beauty and skincare; kit opens reach every niche), so a random sample can't hide
+   them. Replied brands still outrank brands that only looked (starter weights in services.thanos.model).
    Creators with no niche yet (and explicit category searches with none) keep the wide ladder:
      L0 / L1 neighbouring categories / L2 / L3 any category with replies or roster picks / L4 new in 14 days
    Every level drops brands that can't be pitched: no inbox (or no form, per surface), bounced, not accepting,
@@ -20,6 +24,7 @@ Steps, the same for every surface:
    "never pitch" preferences, and brands proven cold.
 3. Score: reply chance (services.thanos.model) from live signals (services.thanos.signals).
 4. Order: Thompson draw on reply chance (exploration), then mix categories so one category can't fill a list.
+   Starters get no exploration: their list is ordered on reply chance alone, with starter weights.
 
 `level` and `note` say how far down the ladder the list went, so Polly can be honest ("close to your niche").
 """
@@ -34,6 +39,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 from services.thanos import model as M
 from services.thanos import signals as S
 from services.thanos.profile import CreatorProfile, load_profile
+from services.thanos.starter import STARTER_SURFACES, starter_phase
 
 # Who may be returned, per surface.
 #   email: a deliverable inbox (pitching surfaces)
@@ -57,6 +63,7 @@ MIN_FIT = 35            # fit floor on the first levels (For You's growth_match 
 WIDE_MIN_FIT = 25       # fit floor once the ladder goes wide
 PER_LEVEL = 300         # candidates read per level
 FRESH_DAYS = 14
+STARTER_CROWDED = 6     # proven brand already pitched by 6+ creators in 14 days: not in the starter's first step
 
 LANE_RANK = {"core": 0, "related": 1, "wide": 2}
 
@@ -104,6 +111,7 @@ class Ranking:
     note: str = ""
     profile: Optional[CreatorProfile] = None
     considered: int = 0
+    starter: bool = False           # ranked in starter mode (services.thanos.starter)
 
     def ids(self) -> List[int]:
         return [int(b["id"]) for b in self.brands]
@@ -342,6 +350,12 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
         prof = CreatorProfile(creator_id=int(creator_id))
     stats = S.load(conn)
     out = Ranking(profile=prof)
+    starter = None
+    if only_ids is None and surface in STARTER_SURFACES:
+        starter = starter_phase(conn, prof.creator_id)
+    if starter:
+        explore = False
+        out.starter = True
 
     skip = {int(i) for i in exclude_ids or [] if str(i).isdigit()}
     if only_ids is None:  # scoring named brands never hides them
@@ -363,6 +377,7 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
     proven = [bid for bid, ev in stats.brand.items() if ev.positive + ev.selected > 0]
     cap = int(prof.followers * M.STRETCH) if prof.followers else 0
     seed = _seed(prof.creator_id, surface)
+    engaged: List[int] = []
 
     if core:
         # Strict: their niches only, nearby sizes first, then any size. Accuracy over volume.
@@ -370,6 +385,10 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
             (0, dict(categories=True, reach_cap=True, only_ids=False, fresh=False), core),
             (2, dict(categories=True, reach_cap=False, only_ids=False, fresh=False), core),
         ]
+        engaged = [bid for bid, ev in stats.brand.items() if ev.positive + ev.selected > 0 or ev.kit_opens > 0]
+        if starter and engaged:
+            # Starters: brands in their niches that replied to or looked at creators come first, fetched by id.
+            ladder.insert(0, (0, dict(categories=True, reach_cap=True, only_ids=True, fresh=False, proven=True), core))
     else:
         ladder = [
             (0, dict(categories=False, reach_cap=True, only_ids=False, fresh=False), core),
@@ -388,10 +407,12 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
             break
         if shape["categories"] and not cats:
             continue
-        ids = list(only_ids) if only_ids is not None else (proven if level == 3 else [])
+        first_step = bool(shape.get("proven"))
+        ids = list(only_ids) if only_ids is not None else (engaged if first_step else proven if level == 3 else [])
         if shape["only_ids"] and not ids:
             continue
-        rows = _fetch(conn, candidates_sql(cfg["require"], **shape), {
+        sql_shape = {k: v for k, v in shape.items() if k != "proven"}
+        rows = _fetch(conn, candidates_sql(cfg["require"], **sql_shape), {
             "skip": list(skip | set(picked)) or [0], "excluded": prof.excluded_categories or [_NONE],
             "cats": cats or [_NONE], "cap": cap, "ids": [int(i) for i in ids] or [0],
             "seed": seed, "limit": PER_LEVEL,
@@ -406,6 +427,8 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
             ev = stats.for_brand(bid)
             if M.is_cold(ev) and surface != "search":
                 continue
+            if first_step and ev.recent_load >= STARTER_CROWDED:
+                continue  # crowded this fortnight: it can still come up later in the list, at its (lower) score
             lane = lane_of(brand)
             fit = _fit(brand, prof)
             fit_score = fit.get("overall_score") if fit else None
@@ -440,16 +463,19 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
                 region_ok=_region_ok(brand, prof), too_big=too_big)
             sc = M.score(facts, prof.followers, stats.total,
                          stats.for_category_band(brand.get("category"), prof.band), ev, band_ev,
-                         explore_seed=f"{seed}:{bid}" if explore else None)
+                         explore_seed=f"{seed}:{bid}" if explore else None, starter=bool(starter))
             card = _card(brand, sc, fit, level, _reason(brand, sc, ev, band_ev, prof))
             card["thanos_lane"] = lane
+            if starter:
+                card["starter"] = True
             scored.append((LANE_RANK[lane], -sc.rank_value, card))
         scored.sort(key=lambda x: (x[0], x[1]))
         for lane_rank, _, card in scored:
             if len(picked) >= n:
                 break
             picked[card["id"]] = card
-            group[card["id"]] = (level, lane_rank)
+            # The starter's first step keeps its own group, so mixing never moves those brands below others.
+            group[card["id"]] = (-1 if first_step else level, lane_rank)
             out.level = max(out.level, level)
 
     if len(picked) < n and max_level >= 5 and prof.repitch_ids and only_ids is None:

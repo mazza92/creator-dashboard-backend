@@ -443,7 +443,10 @@ def _pick_brands(conn, creator_id, creator, notes, scrape, limit=POOL_SIZE, surf
     ranking = rank(conn, creator_id, surface=surface, n=limit, exclude_ids=queued, notes=notes, scrape=scrape)
     exclude = set(queued) | set(getattr(ranking.profile, "pitched_ids", None) or ())
     matched = _targets_first(conn, creator_id, list(ranking.brands), exclude, notes)
-    matched = _planned_first(conn, creator_id, matched)
+    # Starters (services.thanos.starter): their week plan was usually built before they paid, with ordinary
+    # ranking; Thanos's starter order goes first instead. Brands they saved themselves still lead.
+    if not getattr(ranking, "starter", False):
+        matched = _planned_first(conn, creator_id, matched)
     # Rare: the ladder only comes back empty once the directory has nothing pitchable left for this creator.
     return matched, None if matched else "no_matches"
 
@@ -569,9 +572,19 @@ def _write_draft(conn, creator_id, creator, brand_id, notes, scrape, announced=F
     item = add_draft(
         conn, creator_id, brand_id, clean_brand_name(brand["brand_name"]), brand["email"],
         pitch.get("subject") or f"{brand['brand_name']} collab", body, announced=announced,
-        meta={**(pitch.get("pitch_meta") if isinstance(pitch.get("pitch_meta"), dict) else {}), "offer": focus},
+        meta={**(pitch.get("pitch_meta") if isinstance(pitch.get("pitch_meta"), dict) else {}), "offer": focus,
+              **({"starter": True} if _is_starter(conn, creator_id) else {})},
     )
     return (item, None) if item else (None, "already_queued")
+
+
+def _is_starter(conn, creator_id):
+    """Tag starter-mode pitches (services.thanos.starter) so their replies can be measured. Never raises."""
+    try:
+        from services.thanos.starter import starter_phase
+        return bool(starter_phase(conn, creator_id))
+    except Exception:
+        return False
 
 
 _DRAFT_STATUS = {"no_contact_email": 422, "needs_location": 409, "already_queued": 409}

@@ -57,6 +57,13 @@ NEW_BELOW_SENDS = 3
 
 FATIGUE_HALF = 8      # 8 creators pitching a brand in 14 days halves its chance for the next one
 
+# --- starter mode (services.thanos.starter): a new Pro creator's first pitches go where replies are likeliest --
+STARTER_REACH_MULT = {0: 1.0, 1: 0.35, 2: 0.1}   # long shots wait until they've had a first reply
+STARTER_GENERIC_INBOX = 0.2                      # info@ / support@: 0.4% replies vs ~1.2% for PR inboxes
+STARTER_PROVEN = 1.5                             # replied to or picked a creator on Newcollab
+STARTER_LOOKED = 1.15                            # opened a creator's kit (looked, no reply yet)
+STARTER_FATIGUE_HALF = 4                         # spread starters across proven brands, don't flood them
+
 _CREATOR_INBOX = re.compile(r"^(pr|press|media|influencers?|creators?|collabs?|collaborations?|partnerships?|"
                             r"partners?|marketing|social|brand|brands|ambassadors?|affiliates?|ugc|community)"
                             r"([._-].*)?$")
@@ -193,12 +200,21 @@ INBOX_MULT = {0: 1.25, 1: 1.0, 2: 0.4}
 LANE_MULT = {"core": 1.0, "related": 0.8, "wide": 0.55}
 
 
-def multipliers(facts: Facts, followers: Optional[int], ev: Optional[Evidence]) -> Dict[str, float]:
+def multipliers(facts: Facts, followers: Optional[int], ev: Optional[Evidence],
+                starter: bool = False) -> Dict[str, float]:
+    reach = reach_tier(facts.min_followers, followers)
+    inbox = inbox_rank(facts.email) if facts.email else None
     out = {
-        "reach": REACH_MULT[reach_tier(facts.min_followers, followers)],
-        "inbox": INBOX_MULT[inbox_rank(facts.email)] if facts.email else 1.0,
+        "reach": (STARTER_REACH_MULT if starter else REACH_MULT)[reach],
+        "inbox": (STARTER_GENERIC_INBOX if starter and inbox == 2 else INBOX_MULT[inbox]) if inbox is not None
+        else 1.0,
         "lane": LANE_MULT.get(facts.lane, 0.55),
     }
+    if starter and ev:
+        if ev.positive + ev.selected > 0:
+            out["proven"] = STARTER_PROVEN
+        elif ev.kit_opens > 0:
+            out["looked"] = STARTER_LOOKED
     if facts.recruiting:
         out["recruiting"] = 2.0
     if facts.gifting_proof:
@@ -216,7 +232,7 @@ def multipliers(facts: Facts, followers: Optional[int], ev: Optional[Evidence]) 
         out["fit"] = 0.6 + 0.8 * fit / 100.0          # fit 50 -> 1.0, 100 -> 1.4, 0 -> 0.6
     load = (ev.recent_load if ev else 0.0) or 0.0
     if load:
-        out["fatigue"] = 1.0 / (1.0 + load / FATIGUE_HALF)
+        out["fatigue"] = 1.0 / (1.0 + load / (STARTER_FATIGUE_HALF if starter else FATIGUE_HALF))
     return out
 
 
@@ -242,9 +258,10 @@ def thompson(p: float, confidence: float, seed: str) -> float:
 
 
 def score(facts: Facts, followers: Optional[int], global_ev: Evidence, category_band: Optional[Evidence],
-          brand: Optional[Evidence], brand_band: Optional[Evidence], explore_seed: Optional[str] = None) -> Score:
+          brand: Optional[Evidence], brand_band: Optional[Evidence], explore_seed: Optional[str] = None,
+          starter: bool = False) -> Score:
     rate, confidence = base_rate(global_ev, category_band, brand, brand_band)
-    mults = multipliers(facts, followers, brand)
+    mults = multipliers(facts, followers, brand, starter=starter)
     p = rate
     for m in mults.values():
         p *= m
