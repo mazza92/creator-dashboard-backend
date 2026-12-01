@@ -99,6 +99,23 @@ class EligibilityTests(unittest.TestCase):
         out = E.evaluate(brand(1, website="https://linktr.ee/brand1"))
         self.assertEqual(out["level"], E.DIRECTORY)
 
+    def test_shadow_run_false_positives_stay_pitchable(self):
+        # Dec 2026 shadow run: these had replied to creators, or were flagged on a word alone.
+        cases = [brand(1, website="https://aniise.myshopify.com"), brand(2, website=None),
+                 brand(3, brand_name="Betting on the Wedding", category="lifestyle", description="Wedding favours"),
+                 brand(4, brand_name="Therapetmd", category="pet", description="Vapor therapy for pets")]
+        for b in cases:
+            self.assertEqual(E.evaluate(b)["level"], E.PITCHABLE, b["brand_name"])
+        self.assertEqual(E.evaluate(brand(5, description="Disposable vape pens"))["level"], E.HIDDEN)
+        self.assertEqual(E.evaluate(brand(6, website="https://amazon.com/stores/x"))["level"], E.DIRECTORY)
+
+    def test_admin_override(self):
+        cbd = brand(1, brand_name="Hemp Co", description="CBD oil")
+        self.assertEqual(E.evaluate(cbd)["level"], E.HIDDEN)
+        self.assertEqual(E.evaluate(cbd, override="approved")["level"], E.PITCHABLE)
+        self.assertEqual(E.evaluate(brand(2), override="rejected")["level"], E.HIDDEN)
+        self.assertEqual(E.evaluate(brand(3, contact_email=None), override="approved")["level"], E.DIRECTORY)
+
     def test_duplicates_and_unsafe_brands_are_hidden(self):
         self.assertEqual(E.evaluate(brand(2), duplicate_of=1)["level"], E.HIDDEN)
         unsafe = E.evaluate(brand(3, brand_name="Kush CBD Gummies", description="CBD gummies"))

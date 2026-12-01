@@ -30,9 +30,10 @@ CREATE TABLE IF NOT EXISTS brand_eligibility (
 _READY = False
 
 
-# Shadow mode first (Dec 2026): levels are computed and shown to admins, Thanos ignores them until the numbers have
-# been reviewed on production data. Flip ENFORCE_DEFAULT to True (or set ATLAS_ENFORCE=1) to make Thanos obey.
-ENFORCE_DEFAULT = False
+# Enforced since the Dec 1 2026 shadow run (3,271 published: 3,127 pitchable, 80 hidden, 64 directory; after the
+# rule fixes no brand that ever replied to a creator is excluded). ATLAS_ENFORCE=0 switches Thanos back to ignoring
+# Atlas without a deploy of code.
+ENFORCE_DEFAULT = True
 
 
 def enforced() -> bool:
@@ -69,7 +70,23 @@ _ROWS_SQL = """
 def compute_all(rows: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
     """brand_id -> evaluate() result, duplicates resolved across the whole directory. Pure."""
     dups = duplicate_map(rows)
-    return {int(r["id"]): evaluate(r, duplicate_of=dups.get(int(r["id"]))) for r in rows}
+    return {int(r["id"]): evaluate(r, duplicate_of=dups.get(int(r["id"])), override=r.get("override"))
+            for r in rows}
+
+
+def _overrides(conn) -> Dict[int, str]:
+    """Admin approve / reject from the brand-quality admin, when that table exists."""
+    cur = conn.cursor()
+    cur.execute("SELECT to_regclass('brand_quality_checks') IS NOT NULL")
+    row = cur.fetchone()
+    if not (row and (list(row.values())[0] if isinstance(row, dict) else row[0])):
+        return {}
+    cur.execute("SELECT brand_id, override FROM brand_quality_checks WHERE override IN ('approved', 'rejected')")
+    out = {}
+    for r in cur.fetchall():
+        bid, ov = (r["brand_id"], r["override"]) if isinstance(r, dict) else (r[0], r[1])
+        out[int(bid)] = ov
+    return out
 
 
 def recompute(conn) -> Dict[str, Any]:
@@ -83,6 +100,9 @@ def recompute(conn) -> Dict[str, Any]:
         cur = conn.cursor(cursor_factory=RealDictCursor)
         cur.execute(_ROWS_SQL.split("LEFT JOIN")[0].replace("COALESCE(p.n, 0)", "0"))
     rows = [dict(r) for r in cur.fetchall()]
+    overrides = _overrides(conn)
+    for r in rows:
+        r["override"] = overrides.get(int(r["id"]))
     results = compute_all(rows)
     cur.execute("SELECT brand_id, level FROM brand_eligibility")
     before = {int(r["brand_id"]): r["level"] for r in cur.fetchall()}
