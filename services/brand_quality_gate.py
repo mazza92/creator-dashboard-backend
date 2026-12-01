@@ -76,10 +76,10 @@ _UNSAFE_WORDS = [
               r"sex ?toys?|vibrators?|\bdildos?\b|\bescorts?\b|\bfetish\b|\bbdsm\b|\bcamgirls?\b|\bnsfw\b"),
     ("cannabis", r"\bcbd\b|\bthc\b|cannabis|marijuana|\bdelta[- ]?(8|9|10)\b|\bhhc\b|\bkratom\b|"
                  r"hemp (extract|flower|gummies)|full[- ]spectrum hemp|\bdispensary\b|\bedibles\b"),
-    ("gambling", r"gambl\w*|casinos?|sports? ?betting|\bsportsbook\b|\bbetting\b|\bpoker\b|\broulette\b|"
+    ("gambling", r"gambl\w*|casinos?|sports? ?betting|\bsportsbook\b|\bbetting (odds|tips|sites?|apps?)\b|\bpoker\b|\broulette\b|"
                  r"slot machines?|\blottery\b"),
     ("crypto", r"\bcrypto\w*|bitcoin|\bnfts?\b|\bblockchain\b|\bdefi\b|\btoken presale\b|memecoin"),
-    ("vape_nicotine", r"\bvap(e|es|ing|or|ors)\b|\be-?cig\w*|\be-?liquids?\b|nicotine|tobacco products|"
+    ("vape_nicotine", r"\bvap(e|es|ing)\b|\bvapou?r (pens?|juices?|stores?|shops?|lounges?)\b|\be-?cig\w*|\be-?liquids?\b|nicotine|tobacco products|"
                       r"chewing tobacco|\bcigars?\b|cigarettes?|\bsnus\b|\bhookah\b"),
     ("prescription_drugs", r"prescription (drugs?|medication|only)|\brx[- ]only\b|semaglutide|tirzepatide|ozempic|"
                            r"wegovy|mounjaro|zepbound|\bglp-?1\b|phentermine|"

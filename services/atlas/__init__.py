@@ -8,8 +8,8 @@ Week 1 (Dec 2026):
 - eligibility  deterministic level per brand (hidden / directory / pitchable) with reasons; no LLM decides
 - store        brand_eligibility table, recomputed by cron (/api/atlas/cron/recompute); Thanos joins it
 
-Rollout: shadow mode first. Levels are computed hourly and visible at /api/admin/atlas/summary; Thanos only obeys
-them once store.ENFORCE_DEFAULT is True (or ATLAS_ENFORCE=1), after the numbers were reviewed on production data.
+Rollout: one shadow run on Dec 1 2026 (levels computed, Thanos ignoring them), reviewed, rules fixed, then enforced.
+Kill switch: ATLAS_ENFORCE=0.
 
 Every writer that inserts a brand calls identity.find_existing() first. Later weeks: ranked brand_contacts, per-field
 evidence, and moving every writer onto one write path.
