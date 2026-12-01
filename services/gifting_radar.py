@@ -640,8 +640,18 @@ def save_drafts(conn, cards: List[Dict[str, Any]], niche: str) -> int:
     cur.execute("""SELECT id, name, tiktok_handle, website FROM discovered_brands
                    WHERE id = ANY(%s) AND brand_id IS NULL""", (ids,))
     linked = 0
+    from services.atlas.identity import find_existing
+
     for r in cur.fetchall():
         name = display_name(r["name"])[:200]
+        # services.atlas: link to the brand we already have (same site, TikTok handle or name variant) instead
+        # of adding a copy; the exact-name conflict below only caught identical spellings.
+        known = find_existing(conn, name, r.get("website"), r.get("tiktok_handle"))
+        if known:
+            cur.execute("UPDATE discovered_brands SET brand_id = %s WHERE id = %s AND brand_id IS NULL",
+                        (known, r["id"]))
+            linked += 1
+            continue
         cur.execute("""INSERT INTO pr_brands (brand_name, status, source, notes, category, tiktok_handle, website)
                        VALUES (%s, 'draft', 'tiktok_radar', %s, %s, %s, %s)
                        ON CONFLICT (brand_name) DO NOTHING RETURNING id""",

@@ -2411,7 +2411,9 @@ def discover_brand():
             ''', (
                 search_query.title(),
                 f"https://{tier3_result['domain']}" if tier3_result.get('domain') else None,
-                tier3_result['email'],
+                # Dec 2026 (services.atlas): a guessed pr@domain never goes in the directory. The creator still
+                # sees it on this result (flagged inferred) and it's kept in brand_contacts as pattern_inference.
+                None,
                 category
             ))
 
@@ -2445,6 +2447,8 @@ def discover_brand():
                 new_brand['estimated_value'] = _estimate_package_value(category, new_brand['brand_name'])
                 new_brand['response_rate'] = None
                 new_brand['avg_response_time_days'] = None
+                new_brand = dict(new_brand)
+                new_brand['contact_email'] = tier3_result['email']  # inferred, shown with the warning below
 
                 cursor.close()
                 conn.close()

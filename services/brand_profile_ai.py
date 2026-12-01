@@ -313,9 +313,14 @@ def profile_updates(brand: Dict[str, Any], result: Optional[Dict[str, Any]], ove
         return {}
     out: Dict[str, Any] = {"category_confidence": result.get("category_confidence"),
                            "category_reason": (result.get("category_reason") or "")[:300] or None}
-    cat = store_category(result)
-    if cat and cat != (brand.get("category") or "").lower():
-        out["category"] = cat
+    if str(brand.get("category_confidence") or "").lower() == "admin":
+        # services.atlas: an admin set this category by hand. The AI never overrides it (Dec 2026 audit: a
+        # confident profile replaced hand-set categories), even with overwrite.
+        out = {}
+    else:
+        cat = store_category(result)
+        if cat and cat != (brand.get("category") or "").lower():
+            out["category"] = cat
 
     def take(col: str, value: Any) -> None:
         if _blank(value):
@@ -360,9 +365,22 @@ def gather_evidence(conn, brand: Dict[str, Any], page_text: Optional[str] = None
     return ev
 
 
+def _category_confidence(conn, brand_id: Any) -> Optional[str]:
+    """Stored category_confidence ('admin' = typed by hand). Callers' SELECTs don't all include it."""
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT to_jsonb(b) ->> 'category_confidence' FROM pr_brands b WHERE id = %s", (int(brand_id),))
+        row = cur.fetchone()
+        return (list(row.values())[0] if isinstance(row, dict) else row[0]) if row else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def enrich(conn, brand: Dict[str, Any], overwrite: bool = False,
            page_text: Optional[str] = None) -> Dict[str, Any]:
     """Profile one brand and return {"updates": {...}, "profile": {...} | None, "evidence": [...]}. No write."""
+    if "category_confidence" not in brand and brand.get("id"):
+        brand = dict(brand, category_confidence=_category_confidence(conn, brand["id"]))
     ev = gather_evidence(conn, brand, page_text=page_text)
     result = profile_brand(brand, ev)
     used = [k for k in ("page_text", "products", "captions", "existing_description") if ev.get(k)]

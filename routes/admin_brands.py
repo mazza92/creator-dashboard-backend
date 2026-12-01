@@ -455,6 +455,10 @@ def update_brand(brand_id):
                 if key == 'category' and value:
                     from brand_categories import normalize_category
                     value = normalize_category(value)
+                    # services.atlas: a category typed by an admin is the strongest evidence; the AI enricher
+                    # never overwrites it (services.brand_profile_ai.profile_updates).
+                    update_fields.append("category_confidence = 'admin', category_reason = 'set by admin', "
+                                         "category_checked_at = NOW()")
                 if key in jsonb_fields and isinstance(value, (list, dict)):
                     value = Json(value)
                 update_fields.append(f"{key} = %s")
@@ -709,6 +713,8 @@ def bulk_update_brands():
             if field == 'category' and value:
                 from brand_categories import normalize_category
                 value = normalize_category(value)
+                update_fields.append("category_confidence = 'admin', category_reason = 'set by admin', "
+                                     "category_checked_at = NOW()")
             if field in jsonb_fields and isinstance(value, (list, dict)):
                 value = Json(value)
             update_fields.append(f"{field} = %s")
