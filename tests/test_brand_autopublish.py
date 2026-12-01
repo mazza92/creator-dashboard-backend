@@ -75,3 +75,54 @@ class TestRun(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+READY = {"id": 7, "brand_name": "Curated Co", "website": "https://curated.co", "contact_email": "creators@curated.co",
+         "email_status": "valid", "email_bounce_count": 0, "logo_url": "https://img.logo.dev/curated.co",
+         "description": "Clean haircare for curly hair, loved by creators across the UK.", "category": "haircare",
+         "category_checked_at": "2026-11-01", "category_confidence": "high", "hero_product": "Curl cream",
+         "source": "curated"}
+
+
+class TestAtlasSources(unittest.TestCase):
+    """Dec 2026 (Atlas Stage A): non-Meta drafts are judged by Atlas, in live or shadow mode per source."""
+
+    def test_atlas_ready(self):
+        self.assertEqual(ap.atlas_ready(READY), [])
+        self.assertTrue(any(m.startswith("atlas") for m in ap.atlas_ready({**READY, "contact_email": "privacy@x.co"})))
+        self.assertTrue(any(m.startswith("category") for m in ap.atlas_ready({**READY, "category_confidence": "low"})))
+        self.assertIn("logo: missing", ap.atlas_ready({**READY, "logo_url": None}))
+        dup = {"level": "hidden", "reasons": ["duplicate of brand 3"]}
+        self.assertEqual(ap.atlas_ready(READY, dup), ["atlas: duplicate of brand 3"])
+
+    def _run(self, env, brand=None):
+        published, recorded = [], []
+        with mock.patch.dict("os.environ", env, clear=False), \
+                mock.patch("services.db_ddl.ensure_columns"), \
+                mock.patch.object(ap, "_drafts", return_value=[]), \
+                mock.patch.object(ap, "_other_drafts", return_value=[dict(brand or READY)]), \
+                mock.patch.object(ap, "_stored_level", return_value=None), \
+                mock.patch.object(ap, "_record", side_effect=lambda c, b, m, miss: recorded.append((m, miss))), \
+                mock.patch.object(ap, "_publish", side_effect=lambda c, b: published.append(b)), \
+                mock.patch.object(ap, "_tried"), \
+                mock.patch("services.contact_repair.hunter_verify") as verify:
+            out = ap.run(mock.MagicMock())
+        verify.assert_not_called()  # already verified: the cohort costs no Hunter credit
+        return out, published, recorded
+
+    def test_curated_is_shadow_by_default(self):
+        import os
+        os.environ.pop("ATLAS_AUTOPUBLISH_LIVE", None)
+        out, published, recorded = self._run({})
+        self.assertEqual(published, [])
+        self.assertEqual(recorded, [("shadow", [])])
+        self.assertEqual(out["shadow_would_publish"], 1)
+
+    def test_switch_to_live(self):
+        out, published, recorded = self._run({"ATLAS_AUTOPUBLISH_LIVE": "curated"})
+        self.assertEqual((published, recorded[0][0]), ([7], "live"))
+
+    def test_not_ready_records_why(self):
+        _out, published, recorded = self._run({}, brand={**READY, "logo_url": None})
+        self.assertEqual(published, [])
+        self.assertIn("logo: missing", recorded[0][1])

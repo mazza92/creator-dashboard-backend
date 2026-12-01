@@ -98,14 +98,26 @@ def _calls_today(conn) -> int:
 
 
 def _spend(conn, kind: str) -> bool:
-    """Reserve one Hunter call. False when there's no key or today's cap is reached."""
+    """Reserve one Hunter call. False when there's no key, today's absolute cap is reached, or the Atlas budget
+    (services.atlas.budget: monthly pacing, sends first) says this purpose has had its share today."""
     if not os.getenv("HUNTER_API_KEY") or _calls_today(conn) >= daily_cap():
         return False
+    from services.atlas import budget
+
+    try:
+        if not budget.allowed(conn, kind):
+            return False
+    except Exception as err:  # noqa: BLE001 -- a budget bug must not stop creator sends; the daily cap still holds
+        print(f"[contact_repair] budget check skipped: {err}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
     cur = conn.cursor()
     cur.execute(
         """INSERT INTO hunter_usage (day, kind, calls) VALUES (%s, %s, 1)
            ON CONFLICT (day, kind) DO UPDATE SET calls = hunter_usage.calls + 1""",
-        (_now().date(), kind),
+        (_now().date(), budget.usage_kind(kind)),
     )
     conn.commit()
     return True
@@ -476,8 +488,13 @@ def admin_summary(conn) -> Dict[str, Any]:
            WHERE created_at >= NOW() - INTERVAL '30 days' GROUP BY reason"""
     )
     last30 = {r["reason"]: {"events": r["n"], "fixed": r["fixed"]} for r in cur.fetchall()}
+    try:
+        from services.atlas import budget
+        pacing = budget.plan(conn)
+    except Exception as err:  # noqa: BLE001
+        pacing = {"error": str(err)[:200]}
     return {"daily_cap": daily_cap(), "calls_today": _calls_today(conn), "usage": usage, "last_30_days": last30,
-            "recent": repairs}
+            "recent": repairs, "budget": pacing}
 
 
 def set_manual_email(conn, brand_id: int, old: Optional[str], new: Optional[str],

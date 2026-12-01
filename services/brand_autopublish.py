@@ -8,6 +8,15 @@ Runs first in the daily hotlist cron. For each draft, newest first, within a tim
 4. gate:    run the quality gate (active ads, category, verified inbox, safety, real store)
 Published only when the gate passes AND it has a real logo and a real description. Everything else stays a draft
 and is retried on later runs (at most MAX_TRIES times; an admin reject is never published).
+
+Every source (Dec 2026, services.atlas Stage A). Meta drafts keep the Meta gate above (live ads etc.). Drafts from
+other sources (curated, Awin) are judged by Atlas instead: pitchable (real store, safe, usable inbox, not a
+duplicate), a checked creator-niche category, a real logo and description. Their inbox must already be verified
+valid / catch-all: the first cohort (~500 curated drafts) needs no Hunter credit at all. Each source runs in a mode:
+    live    publish
+    shadow  decide and record the decision in atlas_publish_decisions, publish nothing (review first)
+DEFAULT_MODES below; ATLAS_AUTOPUBLISH_LIVE=curated,awin switches sources to live without a deploy.
+All Hunter calls made here are billed to the "publish" purpose of the Atlas budget (services.atlas.budget).
 """
 from __future__ import annotations
 
@@ -23,6 +32,29 @@ UNVERIFIED = ("", "unverified", "unknown")
 SENDABLE = ("valid", "catch-all")
 
 _COLS_DDL = "ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS autopublish_tries INTEGER DEFAULT 0"
+META = "meta_ads_library"
+LIVE, SHADOW = "live", "shadow"
+DEFAULT_MODES = {META: LIVE, "curated": SHADOW, "awin": SHADOW}
+DECISIONS_DDL = """
+CREATE TABLE IF NOT EXISTS atlas_publish_decisions (
+    brand_id INTEGER PRIMARY KEY,
+    source TEXT,
+    mode TEXT NOT NULL,
+    would_publish BOOLEAN NOT NULL,
+    missing JSONB NOT NULL DEFAULT '[]'::jsonb,
+    decided_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)
+"""
+
+
+def modes() -> Dict[str, str]:
+    """Source -> live / shadow. ATLAS_AUTOPUBLISH_LIVE (comma list) turns sources live."""
+    import os
+    out = dict(DEFAULT_MODES)
+    for src in (os.getenv("ATLAS_AUTOPUBLISH_LIVE") or "").split(","):
+        if src.strip():
+            out[src.strip()] = LIVE
+    return out
 
 
 def has_logo(url: Optional[str]) -> bool:
@@ -48,16 +80,81 @@ def publish_ready(gate: Dict[str, Any], brand: Dict[str, Any]) -> List[str]:
     return missing
 
 
+_DRAFT_COLS = """id, brand_name, website, contact_email, email_status, email_bounce_count, logo_url, description,
+                 category, hero_product, source, to_jsonb(b) ->> 'category_checked_at' AS category_checked_at,
+                 to_jsonb(b) ->> 'category_confidence' AS category_confidence"""
+
+
 def _drafts(conn, limit: int) -> List[Dict[str, Any]]:
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute(f"""SELECT id, brand_name, website, contact_email, email_status, logo_url, description, category,
-                           hero_product, to_jsonb(b) ->> 'category_checked_at' AS category_checked_at
+    cur.execute(f"""SELECT {_DRAFT_COLS}
                     FROM pr_brands b
                     WHERE source = 'meta_ads_library' AND status = 'draft'
                       AND NULLIF(TRIM(website), '') IS NOT NULL
                       AND COALESCE(autopublish_tries, 0) < {MAX_TRIES}
                     ORDER BY created_at DESC LIMIT %s""", (limit,))
     return [dict(r) for r in cur.fetchall()]
+
+
+def _other_drafts(conn, limit: int, mode_by_source: Dict[str, str]) -> List[Dict[str, Any]]:
+    """Non-Meta drafts with an already verified inbox. Shadow sources skip brands already decided 'would publish'
+    (they wait for the switch to live instead of being re-checked every run)."""
+    sources = [s for s in mode_by_source if s != META]
+    if not sources:
+        return []
+    shadow = [s for s in sources if mode_by_source[s] == SHADOW] or ["__none__"]
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(f"""SELECT {_DRAFT_COLS}
+                    FROM pr_brands b
+                    WHERE status = 'draft' AND source = ANY(%s)
+                      AND LOWER(COALESCE(email_status, '')) IN ('valid', 'catch-all')
+                      AND NULLIF(TRIM(website), '') IS NOT NULL
+                      AND COALESCE(autopublish_tries, 0) < {MAX_TRIES}
+                      AND NOT (source = ANY(%s) AND EXISTS (
+                          SELECT 1 FROM atlas_publish_decisions d
+                          WHERE d.brand_id = b.id AND d.would_publish AND d.mode = 'shadow'))
+                    ORDER BY id LIMIT %s""", (sources, shadow, limit))
+    return [dict(r) for r in cur.fetchall()]
+
+
+def atlas_ready(brand: Dict[str, Any], stored_level: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Why a non-Meta draft can't be published yet ([] = publish). Pure: Atlas level + category + logo + text."""
+    from services.atlas.eligibility import PITCHABLE, evaluate
+    from services.brand_quality_gate import evaluate_row
+
+    missing: List[str] = []
+    level = stored_level or evaluate(brand)
+    if level.get("level") != PITCHABLE:
+        missing += [f"atlas: {r}" for r in (level.get("reasons") or [level.get("level")])]
+    category = evaluate_row(brand)["checks"]["category"]
+    if not category["ok"]:
+        missing.append(f"category: {category['detail']}")
+    if not has_logo(brand.get("logo_url")):
+        missing.append("logo: missing")
+    if not has_description(brand.get("description")):
+        missing.append("description: missing or too short")
+    return missing
+
+
+def _record(conn, brand: Dict[str, Any], mode: str, missing: List[str]) -> None:
+    import json
+    cur = conn.cursor()
+    cur.execute(DECISIONS_DDL)
+    cur.execute("""INSERT INTO atlas_publish_decisions (brand_id, source, mode, would_publish, missing, decided_at)
+                   VALUES (%s, %s, %s, %s, %s::jsonb, NOW())
+                   ON CONFLICT (brand_id) DO UPDATE SET source = EXCLUDED.source, mode = EXCLUDED.mode,
+                       would_publish = EXCLUDED.would_publish, missing = EXCLUDED.missing, decided_at = NOW()""",
+                (int(brand["id"]), brand.get("source"), mode, not missing, json.dumps(missing)))
+    conn.commit()
+
+
+def _stored_level(conn, brand_id: int) -> Optional[Dict[str, Any]]:
+    try:
+        from services.atlas.store import level_of
+        return level_of(conn, brand_id)
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        return None
 
 
 def _verify_inbox(conn, brand: Dict[str, Any]) -> Optional[str]:
@@ -126,30 +223,51 @@ def _tried(conn, brand_id: int) -> None:
 
 
 def run(conn, *, limit: int = 60, profiles: int = 25, budget: float = 120.0,
-        clock: Callable[[], float] = time.monotonic) -> Dict[str, Any]:
+        clock: Callable[[], float] = time.monotonic, others: int = 60) -> Dict[str, Any]:
+    from services.atlas import budget as hunter_budget
+
+    with hunter_budget.purpose(hunter_budget.PUBLISH):
+        return _run(conn, limit=limit, profiles=profiles, budget=budget, clock=clock, others=others)
+
+
+def _enrich(conn, brand: Dict[str, Any], out: Dict[str, Any], profiles: int) -> None:
+    bid = int(brand["id"])
+    for name, step in (("verified", lambda: _verify_inbox(conn, brand)),
+                       ("logos", lambda: _find_logo(conn, brand)),
+                       ("profiled", lambda: out["profiled"] < profiles and _profile(conn, brand))):
+        try:
+            if step():
+                out[name] += 1
+        except Exception as err:
+            print(f"[autopublish] {name} failed for brand {bid}: {err}")
+            conn.rollback()
+
+
+def _wait(out: Dict[str, Any], missing: List[str]) -> None:
+    for reason in missing:
+        key = reason.split(":")[0]
+        out["waiting"][key] = out["waiting"].get(key, 0) + 1
+
+
+def _run(conn, *, limit: int, profiles: int, budget: float, clock: Callable[[], float],
+         others: int) -> Dict[str, Any]:
     from services.brand_quality_gate import evaluate
     from services.db_ddl import ensure_columns
 
     ensure_columns(conn.cursor(), _COLS_DDL)
+    conn.cursor().execute(DECISIONS_DDL)
     conn.commit()
     start = clock()
     out: Dict[str, Any] = {"drafts": 0, "published": [], "verified": 0, "logos": 0, "profiled": 0,
-                           "waiting": {}, "stopped_early": False}
-    for brand in _drafts(conn, limit):
+                           "waiting": {}, "stopped_early": False, "shadow_would_publish": 0, "other_drafts": 0}
+    mode_by_source = modes()
+    for brand in _drafts(conn, limit) if mode_by_source.get(META) == LIVE else []:
         if clock() - start > budget:
             out["stopped_early"] = True
             break
         out["drafts"] += 1
         bid = int(brand["id"])
-        for name, step in (("verified", lambda: _verify_inbox(conn, brand)),
-                           ("logos", lambda: _find_logo(conn, brand)),
-                           ("profiled", lambda: out["profiled"] < profiles and _profile(conn, brand))):
-            try:
-                if step():
-                    out[name] += 1
-            except Exception as err:
-                print(f"[autopublish] {name} failed for brand {bid}: {err}")
-                conn.rollback()
+        _enrich(conn, brand, out, profiles)
         try:
             gate = evaluate(conn, bid)  # reads the fresh row, stores the result
         except Exception as err:
@@ -159,11 +277,38 @@ def run(conn, *, limit: int = 60, profiles: int = 25, budget: float = 120.0,
         missing = publish_ready(gate, brand)
         if missing:
             _tried(conn, bid)
-            for reason in missing:
-                key = reason.split(":")[0]
-                out["waiting"][key] = out["waiting"].get(key, 0) + 1
+            _wait(out, missing)
         else:
             _publish(conn, bid)
             out["published"].append({"id": bid, "brand_name": brand.get("brand_name")})
+
+    # Every other source, judged by Atlas (live or shadow per source).
+    for brand in _other_drafts(conn, others, mode_by_source):
+        if clock() - start > budget:
+            out["stopped_early"] = True
+            break
+        needs_profile = not (brand.get("category_checked_at") and has_description(brand.get("description")))
+        if needs_profile and out["profiled"] >= profiles:
+            continue  # this run's AI profiles are used up: wait for the next run, don't spend a try
+        out["other_drafts"] += 1
+        bid = int(brand["id"])
+        _enrich(conn, brand, out, profiles)
+        try:
+            missing = atlas_ready(brand, _stored_level(conn, bid))
+        except Exception as err:
+            print(f"[autopublish] atlas check failed for brand {bid}: {err}")
+            conn.rollback()
+            continue
+        mode = mode_by_source.get(brand.get("source"), SHADOW)
+        _record(conn, brand, mode, missing)
+        if missing:
+            _tried(conn, bid)
+            _wait(out, missing)
+        elif mode == LIVE:
+            _publish(conn, bid)
+            out["published"].append({"id": bid, "brand_name": brand.get("brand_name"), "source": brand.get("source")})
+        else:
+            out["shadow_would_publish"] += 1
     out["published_count"] = len(out["published"])
+    out["modes"] = mode_by_source
     return out

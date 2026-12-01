@@ -150,6 +150,7 @@ def summary(conn, examples: int = 5) -> Dict[str, Any]:
                 bucket.append({"id": r["id"], "brand": r["brand_name"], "email": r["contact_email"]})
     cur.execute("SELECT MAX(computed_at) AS at FROM brand_eligibility")
     at = (cur.fetchone() or {}).get("at")
+    publishing = _publish_decisions(cur)
     return {
         "published": len(rows),
         "levels": dict(levels),
@@ -157,7 +158,29 @@ def summary(conn, examples: int = 5) -> Dict[str, Any]:
         "top_reasons": [{"reason": k, "brands": n, "examples": samples.get(k, [])} for k, n in reasons.most_common(15)],
         "computed_at": at.isoformat() if at else None,
         "enforced": enforced(),
+        "publishing": publishing,
     }
+
+
+def _publish_decisions(cur) -> Dict[str, Any]:
+    """Autopublish decisions per source and mode (services.brand_autopublish), with sample brands to review."""
+    cur.execute("SELECT to_regclass('atlas_publish_decisions') IS NOT NULL AS ok")
+    if not (cur.fetchone() or {}).get("ok"):
+        return {}
+    cur.execute("""
+        SELECT d.source, d.mode, d.would_publish, COUNT(*) AS n,
+               (ARRAY_AGG(jsonb_build_object('id', b.id, 'brand', b.brand_name, 'missing', d.missing)
+                          ORDER BY d.decided_at DESC))[1:5] AS examples
+        FROM atlas_publish_decisions d JOIN pr_brands b ON b.id = d.brand_id
+        WHERE b.status = 'draft'
+        GROUP BY 1, 2, 3 ORDER BY 1, 2, 3 DESC
+    """)
+    out: Dict[str, Any] = {}
+    for r in cur.fetchall():
+        key = f"{r['source']}:{r['mode']}"
+        out.setdefault(key, {})["would_publish" if r["would_publish"] else "waiting"] = {
+            "brands": r["n"], "examples": r["examples"]}
+    return out
 
 
 def level_of(conn, brand_id: int) -> Optional[Dict[str, Any]]:

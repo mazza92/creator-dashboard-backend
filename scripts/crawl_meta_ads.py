@@ -123,6 +123,11 @@ def main():
         help="Only discover ads, skip Shopify enrichment",
     )
     parser.add_argument(
+        "--post-to-atlas",
+        action="store_true",
+        help="Send brands to the Atlas intake API (NEWCOLLAB_API_BASE + ATLAS_INTAKE_KEY). Preferred over --save-to-db.",
+    )
+    parser.add_argument(
         "--save-to-db",
         action="store_true",
         help="Save enriched brands to pr_brands as status=draft",
@@ -203,7 +208,11 @@ def main():
             if len(all_ads) > 15:
                 print(f"  ... and {len(all_ads) - 15} more")
     else:
-        exclude = load_existing_domains() if args.save_to_db else set()
+        if args.post_to_atlas:
+            from services.atlas.client import known_sites
+            exclude = known_sites()
+        else:
+            exclude = load_existing_domains() if args.save_to_db else set()
         print(
             f"[Mode] Full pipeline (quota {args.quota} new qualified, "
             f"country={country}, keywords={keywords}, skip_known={len(exclude)})"
@@ -226,7 +235,19 @@ def main():
         else:
             _print_brands(brands)
 
-        if args.save_to_db or args.dry_run:
+        if args.post_to_atlas and not args.dry_run:
+            from services.atlas.client import post_brands
+            print(f"\nSending {len(brands)} brands to Atlas intake...")
+            totals = post_brands(brands, "meta_ads_library")
+            print(f"Atlas intake: {totals}")
+            print(
+                "RESULT_SCRAPE "
+                f"inserted={totals['created']} skipped={totals['matched'] + totals['replayed']} "
+                f"errors={totals['rejected']}"
+            )
+        elif args.save_to_db or args.dry_run:
+            if args.save_to_db and not args.dry_run:
+                print("[deprecated] --save-to-db writes to Postgres directly and skips Atlas; use --post-to-atlas.")
             print(f"\nInserting {len(brands)} brands to pr_brands...")
             stats = insert_brands_to_pr_brands(brands, dry_run=args.dry_run)
             print(
