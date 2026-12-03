@@ -367,11 +367,16 @@ def rank(
     return [t[-1] for t in scored]
 
 
+# Dec 2026: ChatGPT filled empty image slots with faces that weren't our creators.
+PHOTO_RULE = ("avatar_url and thumbnails are the creator's own photo and content. Show only those images, never "
+              "generate, search for or substitute a photo of a creator; if a creator has no avatar_url, show no photo.")
+
+
 def build_response(
     rows: List[Dict], niche: str, platform: str, country: Optional[str], limit: int,
-    media: bool = False, offset: int = 0,
+    media: bool = False, offset: int = 0, visual_first: Optional[bool] = None,
 ) -> Dict:
-    ranked = rank(rows, niche, platform, country, visual_first=media)
+    ranked = rank(rows, niche, platform, country, visual_first=media if visual_first is None else visual_first)
     label = niche.title() if niche else "your niche"
     page = ranked[offset:offset + limit]
     payload = {
@@ -399,10 +404,10 @@ def build_response(
             "End with one line linking brand_cta.url, e.g. [Start a free gifted roster](brand_cta.url). "
             "Only describe fields that are present; do not comment on missing stats. "
             "open_to_gifting true means the creator accepts product-for-content collabs; false means they "
-            "prefer paid collabs."
+            "prefer paid collabs. " + PHOTO_RULE
         ),
     }
-    if media:
+    if media if visual_first is None else visual_first:  # the landing page pages through results
         payload["offset"] = offset
         payload["has_more"] = offset + len(page) < len(ranked)
     return payload
@@ -438,11 +443,15 @@ def clean_offset(raw: Any) -> int:
         return 0
 
 
-def search_creators(params: Dict, redis_client=None, conn=None, landing: bool = False) -> Dict:
+def search_creators(params: Dict, redis_client=None, conn=None, landing: bool = False,
+                    media: Optional[bool] = None) -> Dict:
     """Validated, cached search. Raises ValueError on a missing niche.
 
     landing=True (the /brands/launch page) allows a longer list and adds content thumbnails.
+    media=True adds each public creator's own photo and thumbnails without changing the order (AI connectors:
+    without a photo in the result, ChatGPT drew faces that weren't our creators, Dec 2026).
     """
+    media = landing if media is None else media
     niche = clean_niche(params.get("niche"))
     if not niche:
         raise ValueError("niche is required")
@@ -451,7 +460,7 @@ def search_creators(params: Dict, redis_client=None, conn=None, landing: bool = 
     limit = clean_limit(params.get("limit"), LANDING_MAX_LIMIT if landing else MAX_LIMIT)
     offset = clean_offset(params.get("offset")) if landing else 0
 
-    key = _cache_key(niche, platform, country, limit, landing, offset)
+    key = _cache_key(niche, platform, country, limit, media, offset) + (":l" if landing else "")
     if redis_client is not None:
         try:
             cached = redis_client.get(key)
@@ -470,7 +479,7 @@ def search_creators(params: Dict, redis_client=None, conn=None, landing: bool = 
 
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         payload = build_response(
-            _load_pool(cursor), niche, platform, country, limit, media=landing, offset=offset
+            _load_pool(cursor), niche, platform, country, limit, media=media, offset=offset, visual_first=landing
         )
     finally:
         if owns:
