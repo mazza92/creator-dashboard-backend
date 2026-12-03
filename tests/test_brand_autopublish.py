@@ -126,3 +126,47 @@ class TestAtlasSources(unittest.TestCase):
         _out, published, recorded = self._run({}, brand={**READY, "logo_url": None})
         self.assertEqual(published, [])
         self.assertIn("logo: missing", recorded[0][1])
+
+
+class TestMetaShare(unittest.TestCase):
+    """Dec 3 2026: Meta drafts used the whole run (time and AI profiles), so curated drafts were never judged."""
+
+    def _run(self, metas, others, seconds_per_meta=0.0):
+        now = [0.0]
+        recorded, profiled = [], []
+
+        def profile(conn, brand):
+            profiled.append(brand.get("source"))
+            if brand.get("source") == ap.META:
+                now[0] += seconds_per_meta
+            return True
+
+        with mock.patch.dict("os.environ", {"ATLAS_AUTOPUBLISH_LIVE": ""}, clear=False), \
+                mock.patch("services.db_ddl.ensure_columns"), \
+                mock.patch.object(ap, "_drafts", return_value=metas), \
+                mock.patch.object(ap, "_other_drafts", return_value=others), \
+                mock.patch.object(ap, "_verify_inbox", return_value=None), \
+                mock.patch.object(ap, "_find_logo", return_value=None), \
+                mock.patch.object(ap, "_profile", side_effect=profile), \
+                mock.patch("services.brand_quality_gate.evaluate", return_value={"pass": False, "reasons": ["x"]}), \
+                mock.patch.object(ap, "_stored_level", return_value=None), \
+                mock.patch.object(ap, "_record", side_effect=lambda c, b, m, miss: recorded.append(b["id"])), \
+                mock.patch.object(ap, "_publish"), \
+                mock.patch.object(ap, "_tried"):
+            out = ap.run(mock.MagicMock(), budget=120.0, profiles=25, clock=lambda: now[0])
+        return out, recorded, profiled
+
+    def test_slow_meta_drafts_leave_time_for_curated(self):
+        metas = [{**GOOD, "id": 100 + i, "source": ap.META} for i in range(40)]
+        out, recorded, _ = self._run(metas, [dict(READY)], seconds_per_meta=10.0)
+        self.assertTrue(out["meta_stopped_early"])
+        self.assertLess(out["drafts"], 40)
+        self.assertEqual(recorded, [7])
+
+    def test_meta_keeps_profiles_for_curated(self):
+        metas = [{**GOOD, "id": 100 + i, "source": ap.META} for i in range(40)]
+        needs_profile = {**READY, "category_checked_at": None}
+        _out, recorded, profiled = self._run(metas, [needs_profile])
+        self.assertEqual(profiled.count(ap.META), 13)
+        self.assertIn("curated", profiled)
+        self.assertEqual(recorded, [7])

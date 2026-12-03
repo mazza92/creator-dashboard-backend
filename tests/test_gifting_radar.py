@@ -343,6 +343,7 @@ def test_find_contact_order_website_then_hunter(monkeypatch):
     row = {"id": 5, "name": "Scentbird", "tiktok_handle": "scentbird", "contact_email": None,
            "contact_source": None, "contact_checked_at": None, "website": None}
     monkeypatch.setattr(rc, "_load", lambda conn, bid: dict(row))
+    monkeypatch.setattr(rc, "_hunter_spend", lambda conn, kind: True)  # budget open (gated since Dec 3 2026)
     calls = []
     monkeypatch.setattr(rc, "hunter_lookup",
                         lambda **kw: calls.append(kw) or ("scentbird.com", "sam@scentbird.com", 50))
