@@ -1,6 +1,7 @@
 """Atlas API (services.atlas): brand eligibility for the whole directory.
 
-GET|POST /api/atlas/cron/recompute       cron auth: recompute every brand's level (duplicates, inbox, safety)
+GET|POST /api/atlas/cron/recompute       cron auth: recompute every brand's level (duplicates, inbox, safety), then
+                                         upgrade one support@-only brand's contact (services.atlas.upgrade)
 GET      /api/admin/atlas/summary        admin: published brands by level, contact kind, top reasons + examples
 GET      /api/admin/atlas/brand/<id>     admin: one brand's level and reasons
 POST     /api/admin/atlas/recompute      admin: recompute now (after a bulk edit)
@@ -18,13 +19,21 @@ def _conn():
     return get_db_connection()
 
 
-def _run_recompute():
+def _run_recompute(upgrade: bool = False):
     from routes.polly import json_safe
     from services.atlas import recompute
 
     conn = _conn()
     try:
-        return jsonify({"success": True, **json_safe(recompute(conn))})
+        out = recompute(conn)
+        if upgrade:  # hourly cron: also try to give one support@-only brand a creator/marketing inbox
+            try:
+                from services.atlas import upgrade as up
+                out["contact_upgrade"] = up.run(conn)
+            except Exception as err:  # noqa: BLE001 -- the recompute already succeeded
+                conn.rollback()
+                out["contact_upgrade"] = {"error": f"{type(err).__name__}: {err}"[:200]}
+        return jsonify({"success": True, **json_safe(out)})
     finally:
         conn.close()
 
@@ -35,7 +44,7 @@ def cron_recompute():
 
     if not cron_request_ok():
         return jsonify({"success": False, "error": "unauthorized"}), 401
-    return _run_recompute()
+    return _run_recompute(upgrade=True)
 
 
 @atlas_bp.route("/api/admin/atlas/recompute", methods=["POST"])
