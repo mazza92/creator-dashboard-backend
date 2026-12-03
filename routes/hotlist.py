@@ -37,7 +37,11 @@ def run_daily(conn, *, publish=True, publish_budget=90.0, seed=True, classify=40
     out = {}
     steps = []
     if publish:
+        # Brands creators asked for first, so the ones found today go through autopublish in the same run.
+        from services.atlas import brand_requests
+        steps.append(("brand_requests", lambda: brand_requests.process(conn)))
         steps.append(("autopublish", lambda: brand_autopublish.run(conn, budget=publish_budget)))
+        steps.append(("brand_requests_notified", lambda: brand_requests.notify(conn)))
     if seed:
         steps.append(("seeded", lambda: meta_ads_signal.seed_from_notes(conn)))
     if classify:

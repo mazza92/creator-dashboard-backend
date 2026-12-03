@@ -139,13 +139,27 @@ def search_directory(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
     similar = _similar(state, name)
     if similar:
         state.show_brands(similar)
-    return {
+    requested = {}
+    try:
+        from services.atlas.brand_requests import record
+        requested = record(state.db(), state.creator_id, name)
+    except Exception as err:  # noqa: BLE001 -- never blocks the reply
+        print(f"[Polly] brand request not saved: {err}")
+        state.db().rollback()
+    out = {
         "ok": True,
         "found": False,
         "searched_for": name,
         "similar_in_directory": [brand_card(r) for r in similar[:3]],
         "cards_shown": bool(similar),
     }
+    if requested.get("requested"):
+        out["requested_for_directory"] = True
+        out["explain_request"] = (f"{name} isn't in the directory yet. Say it's been requested: the team looks it up "
+                                  "and adds it, usually within a few days, and you'll tell them here when it's "
+                                  "in. If they already have the brand's email, they can paste it and you can "
+                                  "pitch it now.")
+    return out
 
 
 def _shown_rank(brand: Dict[str, Any], notes: Dict[str, Any]) -> int:

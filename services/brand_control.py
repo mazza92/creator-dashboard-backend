@@ -272,6 +272,13 @@ def review(conn, limit: int = 40) -> Dict[str, Any]:
                         WHERE e.level = 'hidden' AND e.duplicate_of IS NULL AND b.status = 'published'
                         ORDER BY e.changed_at DESC NULLS LAST LIMIT %s""", (limit,))
         out["unsafe"] = [dict(r) for r in cur.fetchall()]
+    try:
+        from services.atlas.brand_requests import summary as request_summary
+        out["requests"] = request_summary(conn)
+    except Exception as err:  # noqa: BLE001
+        conn.rollback()
+        print(f"[brand_control] brand requests skipped: {err}")
+        out["requests"] = {"counts": {}, "open": []}
     out["counts"] = {k: len(v) for k, v in out.items() if isinstance(v, list)}
     return out
 
