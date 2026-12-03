@@ -361,6 +361,49 @@ def gmail_callback():
         conn.close()
 
 
+@autopilot_bp.route("/relay-optin", methods=["GET"])
+def relay_optin():
+    """One tap from an email: send my pitches without Gmail (services.pitch_relay). Signed link, no login needed;
+    it only ever switches the creator in the token to the relay and turns Autopilot on."""
+    from pr_crm_routes import get_db_connection
+    from services.pitch_relay import read_optin_token, relay_available
+
+    creator_id = read_optin_token(request.args.get("t") or "")
+    if not creator_id or not relay_available():
+        return redirect(_frontend(f"{POLLY_PATH}?autopilot=no_gmail"))
+    conn = get_db_connection()
+    try:
+        save_settings(conn, creator_id, {"send_via": "newcollab"})
+        if _is_pro(creator_id, conn):
+            set_enabled(conn, creator_id, True)
+            prioritize_fill(conn, creator_id)
+        return redirect(_frontend(f"{POLLY_PATH}?autopilot=relay_on"))
+    finally:
+        conn.close()
+
+
+@autopilot_bp.route("/admin/relay-offer", methods=["POST"])
+def admin_relay_offer():
+    """Admin, once: email every Pro creator who still can't send a one-tap Send without Gmail offer.
+    Body: {"dry_run": true (default), "test_email": "..."}"""
+    from pr_crm_routes import get_db_connection
+    from routes.admin_brands import admin_required
+    from routes.polly import json_safe
+    from services.autopilot_health import send_relay_offer
+
+    @admin_required
+    def go():
+        body = request.get_json(silent=True) or {}
+        conn = get_db_connection()
+        try:
+            sent = send_relay_offer(conn, dry_run=body.get("dry_run", True) is not False,
+                                    test_email=str(body.get("test_email") or "").strip())
+            return jsonify({"success": True, "count": len(sent), "items": json_safe(sent)})
+        finally:
+            conn.close()
+    return go()
+
+
 @autopilot_bp.route("/gmail/disconnect", methods=["POST"])
 def gmail_disconnect():
     creator_id, conn, _creator = _auth()

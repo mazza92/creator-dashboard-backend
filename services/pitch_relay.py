@@ -122,3 +122,61 @@ def send_for_creator(conn, creator_id: int, to_email: str, subject: str, body: s
         return send_email(conn, creator_id, to_email, subject, body, from_name=from_name,
                           thread_id=thread_id, in_reply_to=in_reply_to)
     raise GmailError("Gmail not connected", revoked=True)
+
+
+# ---------------------------------------------------------------------------
+# Who should be offered the relay first, and the one-tap opt-in link for emails
+# ---------------------------------------------------------------------------
+
+GMAIL_DOMAINS = ("gmail.com", "googlemail.com")
+OPTIN_TTL_SECONDS = 30 * 24 * 3600
+
+
+def is_gmail_address(email: Any) -> bool:
+    """Dec 2026: a creator who signed up with iCloud / Outlook / Yahoo can't connect Gmail from that address (Google
+    sign-in only connects Gmail and Workspace inboxes), so for them the relay is the main option, not a fallback."""
+    domain = str(email or "").strip().lower().rsplit("@", 1)[-1]
+    return domain in GMAIL_DOMAINS
+
+
+def _optin_secret() -> str:
+    return os.getenv("JWT_SECRET_KEY") or os.getenv("SECRET_KEY") or ""
+
+
+def _optin_sig(body: str, secret: str) -> str:
+    import hashlib
+    import hmac
+    return hmac.new(secret.encode(), f"relay-optin:{body}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def optin_token(creator_id: int, now: Optional[float] = None) -> str:
+    """Signed '<creator>.<expiry>.<sig>' so an email button can switch a creator to the relay without a login."""
+    import time
+    secret = _optin_secret()
+    if not secret or not creator_id:
+        return ""
+    body = f"{int(creator_id)}.{int((now or time.time()) + OPTIN_TTL_SECONDS)}"
+    return f"{body}.{_optin_sig(body, secret)}"
+
+
+def read_optin_token(token: str, now: Optional[float] = None) -> Optional[int]:
+    import hmac
+    import time
+    secret = _optin_secret()
+    parts = str(token or "").split(".")
+    if not secret or len(parts) != 3 or not parts[0].isdigit() or not parts[1].isdigit():
+        return None
+    body = f"{parts[0]}.{parts[1]}"
+    if not hmac.compare_digest(_optin_sig(body, secret), parts[2]) or int(parts[1]) < (now or time.time()):
+        return None
+    return int(parts[0])
+
+
+def optin_link(creator_id: int, campaign: str) -> str:
+    """Backend link that switches the creator to the relay, then opens Polly. Empty when it can't be signed."""
+    from urllib.parse import urlencode
+    token = optin_token(creator_id)
+    if not token:
+        return ""
+    backend = (os.getenv("BACKEND_URL") or "https://api.newcollab.co").rstrip("/")
+    return f"{backend}/api/polly/autopilot/relay-optin?{urlencode({'t': token, 'utm_campaign': campaign})}"
