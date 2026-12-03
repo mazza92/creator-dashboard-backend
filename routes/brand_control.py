@@ -2,6 +2,7 @@
 
 GET  /api/admin/brand-control/overview            systems status, funnel, sources, Atlas, publishing, budget, alerts
 GET  /api/admin/brand-control/review              curated ready to publish, brand leads, duplicates, hidden brands
+GET  /api/admin/brand-control/brands              brand list: q, status, level, source, missing, kind, sort, page
 GET  /api/admin/brand-control/brand/<id>          one brand's whole story
 POST /api/admin/brand-control/brand/<id>/decide   {"action": "approve" | "reject" | "clear", "note": "..."}
 """
@@ -39,6 +40,18 @@ def overview():
 def review():
     from services import brand_control as bc
     return _with_conn(bc.review)
+
+
+@brand_control_bp.route("/brands", methods=["GET"])
+@admin_required
+def brands():
+    from services import brand_control as bc
+
+    a = request.args
+    return _with_conn(lambda conn: bc.search_brands(
+        conn, q=a.get("q", ""), status=a.get("status", ""), level=a.get("level", ""), source=a.get("source", ""),
+        missing=a.get("missing", ""), kind=a.get("kind", ""), sort=a.get("sort", "newest"),
+        page=a.get("page", 1, type=int), per=a.get("per", 50, type=int)))
 
 
 @brand_control_bp.route("/brand/<int:brand_id>", methods=["GET"])

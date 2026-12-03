@@ -70,3 +70,41 @@ class TestRoutes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBrandSearch(unittest.TestCase):
+    def test_missing_of(self):
+        full = {"logo_url": "https://img.logo.dev/a.com", "description": "x" * 50, "contact_email": "a@a.com",
+                "category": "skincare"}
+        self.assertEqual(bc.missing_of(full), [])
+        self.assertEqual(bc.missing_of({**full, "logo_url": "https://www.google.com/s2/favicons?domain=a.com",
+                                         "category": "general", "contact_email": " "}),
+                         ["logo", "contact", "category"])
+
+    def test_filters_paging_and_sort(self):
+        conn = mock.MagicMock()
+        cur = conn.cursor.return_value
+        cur.fetchone.return_value = {"n": 120}
+        cur.fetchall.return_value = [{"id": 1, "brand_name": "Glow", "logo_url": None, "description": "",
+                                      "contact_email": "a@glow.co", "category": "skincare"}]
+        out = bc.search_brands(conn, q="glow", status="draft", level="pitchable", missing="logo", sort="replies",
+                               page=3, per=500)
+        count_sql, count_params = cur.execute.call_args_list[0].args
+        list_sql, list_params = cur.execute.call_args_list[1].args
+        self.assertIn("b.status = %s", count_sql)
+        self.assertIn("e.level = %s", count_sql)
+        self.assertIn("google.com/s2/favicons", count_sql)
+        self.assertEqual(count_params, ["%glow%"] * 3 + ["draft", "pitchable"])
+        self.assertIn("COALESCE(p.replies, 0) DESC", list_sql)
+        self.assertEqual(list_params[-2:], [100, 200])  # per capped at 100, page 3
+        self.assertEqual((out["total"], out["items"][0]["missing"]), (120, ["logo", "description"]))
+
+    def test_unknown_filters_are_ignored(self):
+        conn = mock.MagicMock()
+        cur = conn.cursor.return_value
+        cur.fetchone.return_value = {"n": 0}
+        cur.fetchall.return_value = []
+        bc.search_brands(conn, status="nope", level="nope", missing="nope", sort="nope")
+        sql, params = cur.execute.call_args_list[0].args
+        self.assertEqual(params, [])
+        self.assertIn("WHERE TRUE", sql)

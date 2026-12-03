@@ -353,3 +353,87 @@ def history(conn, brand_id: int) -> Dict[str, Any]:
                    ORDER BY occurred_at DESC LIMIT 25""", (int(brand_id),))
     out["events"] = [dict(r) for r in cur.fetchall()]
     return out
+
+
+# ---------------------------------------------------------------------------
+# Brand list (the Brands tab): one search box, filter chips, server-side paging
+# ---------------------------------------------------------------------------
+
+SORTS = {
+    "newest": "b.created_at DESC NULLS LAST, b.id DESC",
+    "pitched": "COALESCE(p.pitches, 0) DESC, b.id DESC",
+    "replies": "COALESCE(p.replies, 0) DESC, COALESCE(p.pitches, 0) DESC, b.id DESC",
+    "name": "LOWER(b.brand_name) ASC, b.id",
+}
+MISSING_SQL = {
+    "logo": "NULLIF(TRIM(b.logo_url), '') IS NULL OR b.logo_url LIKE '%%google.com/s2/favicons%%'",
+    "description": "LENGTH(COALESCE(TRIM(b.description), '')) < 40",
+    "contact": "NULLIF(TRIM(b.contact_email), '') IS NULL",
+    "category": "NULLIF(TRIM(b.category), '') IS NULL OR LOWER(b.category) IN ('general', 'other')",
+}
+PER_PAGE_MAX = 100
+
+
+def missing_of(row: Dict[str, Any]) -> List[str]:
+    """What a brand still lacks before it looks right in the directory. Pure; mirrors MISSING_SQL."""
+    out = []
+    logo = (row.get("logo_url") or "").strip()
+    if not logo or "google.com/s2/favicons" in logo:
+        out.append("logo")
+    if len((row.get("description") or "").strip()) < 40:
+        out.append("description")
+    if not (row.get("contact_email") or "").strip():
+        out.append("contact")
+    if not (row.get("category") or "").strip() or (row.get("category") or "").strip().lower() in ("general", "other"):
+        out.append("category")
+    return out
+
+
+def search_brands(conn, *, q: str = "", status: str = "", level: str = "", source: str = "", missing: str = "",
+                  kind: str = "", sort: str = "newest", page: int = 1, per: int = 50) -> Dict[str, Any]:
+    where, params = ["TRUE"], []
+    if q:
+        where.append("(b.brand_name ILIKE %s OR b.website ILIKE %s OR b.contact_email ILIKE %s)")
+        params += [f"%{q.strip()}%"] * 3
+    if status in ("published", "draft", "gig"):
+        where.append("b.status = %s")
+        params.append(status)
+    if level in ("pitchable", "directory", "hidden"):
+        where.append("e.level = %s")
+        params.append(level)
+    elif level == "unscored":
+        where.append("e.level IS NULL")
+    if source:
+        where.append("b.source = %s")
+        params.append(source)
+    if missing in MISSING_SQL:
+        where.append(f"({MISSING_SQL[missing]})")
+    if kind:
+        where.append("e.contact_kind = %s")
+        params.append(kind)
+    per = max(1, min(PER_PAGE_MAX, int(per or 50)))
+    page = max(1, int(page or 1))
+    base = f"""
+        FROM pr_brands b
+        LEFT JOIN brand_eligibility e ON e.brand_id = b.id
+        LEFT JOIN (SELECT brand_id,
+                          COUNT(*) FILTER (WHERE event_type = 'pitch_sent') AS pitches,
+                          COUNT(DISTINCT creator_id) FILTER (WHERE event_type LIKE 'brand_replied%%') AS replies
+                   FROM polly_timeline_events WHERE brand_id IS NOT NULL GROUP BY brand_id) p ON p.brand_id = b.id
+        WHERE {' AND '.join(where)}"""
+    cur = _cur(conn)
+    cur.execute("SELECT COUNT(*) AS n " + base, params)
+    total = int(cur.fetchone()["n"])
+    cur.execute(f"""SELECT b.id, b.brand_name, b.slug, b.website, b.logo_url, b.category, b.description,
+                           b.contact_email, b.email_status, b.source, b.status, b.created_at, b.hero_product,
+                           b.instagram_handle, b.tiktok_handle,
+                           e.level, e.reasons, e.contact_kind,
+                           COALESCE(p.pitches, 0) AS pitches, COALESCE(p.replies, 0) AS replies
+                    {base} ORDER BY {SORTS.get(sort, SORTS['newest'])} LIMIT %s OFFSET %s""",
+                params + [per, (page - 1) * per])
+    items = []
+    for r in cur.fetchall():
+        row = dict(r)
+        row["missing"] = missing_of(row)
+        items.append(row)
+    return {"items": items, "total": total, "page": page, "per": per}
