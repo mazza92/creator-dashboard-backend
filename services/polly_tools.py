@@ -139,13 +139,27 @@ def search_directory(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
     similar = _similar(state, name)
     if similar:
         state.show_brands(similar)
-    return {
+    requested = {}
+    try:
+        from services.atlas.brand_requests import record
+        requested = record(state.db(), state.creator_id, name)
+    except Exception as err:  # noqa: BLE001 -- never blocks the reply
+        print(f"[Polly] brand request not saved: {err}")
+        state.db().rollback()
+    out = {
         "ok": True,
         "found": False,
         "searched_for": name,
         "similar_in_directory": [brand_card(r) for r in similar[:3]],
         "cards_shown": bool(similar),
     }
+    if requested.get("requested"):
+        out["requested_for_directory"] = True
+        out["explain_request"] = (f"{name} isn't in the directory yet. Say it's been requested: the team looks it up "
+                                  "and adds it, usually within a few days, and you'll tell them here when it's "
+                                  "in. If they already have the brand's email, they can paste it and you can "
+                                  "pitch it now.")
+    return out
 
 
 def _shown_rank(brand: Dict[str, Any], notes: Dict[str, Any]) -> int:
@@ -1568,6 +1582,12 @@ def save_profile_facts(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]
             state.add_chips(pitch_confirm_chips({
                 "id": updated.get("brand_id"), "name": updated.get("brand_name"),
             }))
+    if args.get("brand_country"):
+        from services.thanos.country_focus import set_focus
+        state.notes, focus = set_focus(state.notes, args.get("brand_country"))
+        saved.append("brand_country")
+        if focus:
+            state.notes.pop("last_batch_ids", None)  # the next "find brands" starts from that country
     prefs: Dict[str, Any] = {}
     if args.get("gifted_only") is not None:
         prefs["gifted_only"] = bool(args.get("gifted_only"))
@@ -1671,7 +1691,10 @@ def edit_pitch(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": False, "status": "already_sent", "brand": brand, "sent_at": sent_at,
                 "explain": "This pitch was already sent, so an edit can't reach the brand. Say so plainly, and "
                            "offer to put the new angle in the follow-up or in their next pitches."}
-    result = revise_pitch(card, instruction)
+    from services.polly_pitch_edit import creator_text_for
+    recent = [m.get("content") for m in reversed(state.messages or [])
+              if isinstance(m, dict) and m.get("role") == "user"][:6]
+    result = revise_pitch(card, instruction, creator_text=creator_text_for(instruction, recent))
     saved_pref = bool(result.get("pref"))
     if saved_pref:
         state.notes = merge_prefs(state.notes, result["pref"])
@@ -2164,6 +2187,10 @@ TOOLS: List[Dict[str, Any]] = [
             "avoid_retailers": {"type": "array", "items": _STR},
             "goal_30d": _STR, "stage": _STR, "niche": _STR,
             "biggest_challenge": _STR, "dream_brands": _STR,
+            "brand_country": {**_STR, "description": "When they want brands from one country ('focus on Canadian "
+                                                     "brands', 'UK brands only'): that country. 'any' when they "
+                                                     "want every country again. Brand matches then favour brands "
+                                                     "based in or shipping from it."},
         }),
         "handler": save_profile_facts,
     },
@@ -2180,7 +2207,9 @@ TOOLS: List[Dict[str, Any]] = [
                        "deliverables, etc. The only way a pitch changes. Only after it returns "
                        "status=pitch_updated may you say the pitch changed; if not_changed, say it didn't "
                        "and why. saved_for_future_pitches=true means the rule also applies to every "
-                       "future pitch, so tell them that.",
+                       "future pitch, so tell them that. Use it too when they paste their own text for the "
+                       "pitch or say 'add what I sent above' (the server finds their text and keeps it word for "
+                       "word), and for 'go back to the original' (restores the first version).",
         "parameters": _obj({
             "instruction": {**_STR, "description": "What to change, in the creator's words"},
             "brand_name": {**_STR, "description": "Only if they named the brand whose pitch to edit"},

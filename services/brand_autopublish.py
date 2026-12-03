@@ -37,7 +37,8 @@ META = "meta_ads_library"
 LIVE, SHADOW = "live", "shadow"
 RADAR = "tiktok_radar"
 # Dec 3 2026: TikTok Radar brands (seen gifting creators on TikTok) publish live once Atlas passes them, like Meta.
-DEFAULT_MODES = {META: LIVE, RADAR: LIVE, "curated": SHADOW, "awin": SHADOW}
+# creator_request: brands creators asked Polly for (services.atlas.brand_requests), live like Meta and Radar.
+DEFAULT_MODES = {META: LIVE, RADAR: LIVE, "creator_request": LIVE, "curated": SHADOW, "awin": SHADOW}
 RADAR_CONTACTS_PER_RUN = 15  # website first (free), Hunter inside the "publish" budget
 # An unverified inbox only means Hunter hasn't checked it yet (Dec 2026: 92 Meta brands ran out of tries while
 # Hunter had no credits). Those runs don't count as a try.

@@ -396,7 +396,8 @@ _SEND_NEEDS_PRO_RE = re.compile(
 )
 _PITCH_WORD_RE = re.compile(r"(?i)\b(pitch|draft|email|card|version|subject|engagement)\b")
 _CREDIT_LINE_RE = re.compile(
-    r"(?i)[^.!?\n]*\b(\d+|no|zero|one|two|three)\s+(free\s+)?(pitch(es)?|unlocks?|credits?)\s+(left|remaining)\b[^.!?\n]*[.!?]?"
+    r"(?i)[^.!?\n]*\b(\d+|no|zero|one|two|three)\**\s+\**(free\s+)?(pitch(es)?|unlocks?|credits?)\**\s+"
+    r"(left|remaining|this\s+month)\b[^.!?\n]*[.!?]?"
 )
 _UI_WORDS = frozenset({
     "polly", "directory", "timeline", "my kit", "my portfolio", "i sent it", "open email", "copy email",
@@ -549,8 +550,11 @@ def check_reply(state: TurnState, reply: str, gemini: Optional[_Gemini] = None,
 
 
 def compose_reply(state: TurnState, reply: str) -> str:
-    """Server-owned lines go last so the model can't drop or contradict them."""
+    """Server-owned lines go last so the model can't drop or contradict them. When the server adds the free-pitch
+    count, the model's own version goes (Dec 2026: "3 free pitches left" twice in one reply)."""
     out = (reply or "").strip()
+    if any(_CREDIT_LINE_RE.search(line or "") for line in state.say_tail):
+        out = _strip_server_lines(out)
     for line in state.say_tail:
         if line and line.lower() not in out.lower():
             out = (out + "\n\n" + line).strip()
