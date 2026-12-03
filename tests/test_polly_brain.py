@@ -600,3 +600,25 @@ class SinglePitchHoldsCreditTests(_Patched):
     def test_pro_and_no_credit_leave_nothing_pending(self):
         self._draft({"is_unlimited": True}, 1).assert_not_called()
         self._draft({"remaining": 3, "limit": 3, "is_unlimited": False}, 0).assert_not_called()
+
+
+class CreditLineOnce(unittest.TestCase):
+    """Dec 2026: replies said "3 free pitches left" twice: the model's own sentence plus the server's line."""
+
+    def test_models_credit_sentence_goes_when_the_server_adds_its_own(self):
+        tail = "You've got **3 free pitches** left."
+        for model in (
+            "Got it, Vanessa! Your pitch to **Kylie Cosmetics** is logged as sent. You've still got **3 free pitches** "
+            "left this month. **RED CHAMBER Official** is a good next option for you.",
+            "Got it, your pitch to **Eu** is logged as sent. You've still got 3 free pitches this month, by the way.",
+        ):
+            state = make_state()
+            state.say_tail.append(tail)
+            out = brain.compose_reply(state, model)
+            self.assertEqual(out.lower().count("free pitch"), 1, out)
+            self.assertTrue(out.endswith(tail))
+
+    def test_nothing_stripped_without_a_server_credit_line(self):
+        state = make_state()
+        model = "Quick heads-up: you have 3 free pitches left, so pick brands that reply."
+        self.assertEqual(brain.compose_reply(state, model), model)

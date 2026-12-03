@@ -332,10 +332,66 @@ def next_idea(pitch: Dict[str, Any]) -> str:
     return ""
 
 
-def revise_pitch(pitch: Dict[str, Any], instruction: str) -> Dict[str, Any]:
-    """{"changed": bool, "pitch": new version | None, "why_not": str, "pref": prefs patch}."""
+_REVERT_RE = re.compile(
+    r"(?i)\b(go(ing)?\s+back|revert|undo|restore|put\s+(it\s+)?back)\b.{0,30}\b(original|first|old|before|previous)?"
+    r"|\b(the\s+)?original\s+(version|pitch|draft|one)\b|\bback\s+to\s+(the\s+)?(original|first|old)\b")
+_REFERS_BACK_RE = re.compile(
+    r"(?i)\b(what|text|message|intro|paragraph|that)\b.{0,20}\b(i\s+(sent|wrote|pasted|gave|typed)|above|earlier|before)\b"
+    r"|\b(add|use|include|put|paste)\b.{0,15}\b(this|that|it|mine|my\s+(text|message|intro|words))\b")
+PASTED_MIN_CHARS = 140
+
+
+def wants_original(instruction: str) -> bool:
+    return bool(_REVERT_RE.search(instruction or ""))
+
+
+def creator_text_for(instruction: str, recent_user_texts) -> str:
+    """The creator's own words to put in the pitch: pasted in this instruction, or in a recent message they point
+    back to ("add what I sent above"). Dec 2026: the edit only ever saw "add what I sent above"."""
+    text = (instruction or "").strip()
+    if len(text) >= PASTED_MIN_CHARS:
+        return text
+    if not _REFERS_BACK_RE.search(text):
+        return ""
+    for earlier in recent_user_texts or []:
+        earlier = str(earlier or "").strip()
+        if len(earlier) >= PASTED_MIN_CHARS:
+            return earlier
+    return ""
+
+
+def _contains_words(body: str, creator_text: str) -> bool:
+    """Most of the creator's own sentence-start words made it into the body (punctuation and case aside)."""
+    words = [w for w in re.findall(r"[a-z0-9']+", (creator_text or "").lower()) if len(w) > 3][:25]
+    if not words:
+        return True
+    have = set(re.findall(r"[a-z0-9']+", (body or "").lower()))
+    return sum(w in have for w in words) >= 0.8 * len(words)
+
+
+def revise_pitch(pitch: Dict[str, Any], instruction: str, creator_text: str = "") -> Dict[str, Any]:
+    """{"changed": bool, "pitch": new version | None, "why_not": str, "pref": prefs patch}.
+
+    creator_text: the creator's own words to put in the pitch, kept as they wrote them. "Go back to the
+    original" restores the first version this card had."""
     old_subject = str(pitch.get("subject") or "")
     old_body = str(pitch.get("body") or "")
+    original = pitch.get("original") if isinstance(pitch.get("original"), dict) else None
+    if wants_original(instruction) and not creator_text:
+        if not original:
+            return {"changed": False, "pitch": None, "pref": {},
+                    "why_not": "This is still the original version, nothing to undo."}
+        if _norm(original.get("body") or "") == _norm(old_body) and (original.get("subject") or "") == old_subject:
+            return {"changed": False, "pitch": None, "pref": {},
+                    "why_not": "It's already back to the original version."}
+        out = dict(pitch)
+        out["subject"], out["body"] = original.get("subject") or old_subject, original.get("body") or old_body
+        out["version"] = int(pitch.get("version") or 1) + 1
+        out["edited_at"] = datetime.now(timezone.utc).isoformat()
+        return {"changed": True, "pitch": _with_mailto(out), "why_not": "", "pref": {}}
+    if creator_text:
+        instruction = (f"{instruction}\n\nThe creator's own text, to include word for word (fix nothing, add "
+                       f"nothing to it; keep the greeting and sign-off around it):\n{creator_text}")
     if asks_for_new_idea(instruction):
         alt = next_idea(pitch)
         if alt:
@@ -368,7 +424,12 @@ def revise_pitch(pitch: Dict[str, Any], instruction: str) -> Dict[str, Any]:
     if _norm(new_body) == _norm(old_body) and _norm(new_subject) == _norm(old_subject):
         return {"changed": False, "pitch": None, "pref": pref,
                 "why_not": "I couldn't find that in the pitch. Tell me the exact line to change."}
+    if creator_text and not _contains_words(new_body, creator_text):
+        return {"changed": False, "pitch": None, "pref": pref,
+                "why_not": "I couldn't fit your text in as you wrote it. Tell me where it should go, or paste the "
+                           "full pitch you want and I'll use it as is."}
     out = dict(pitch)
+    out["original"] = original or {"subject": old_subject, "body": old_body}
     out["subject"] = new_subject
     out["body"] = new_body
     out["version"] = int(pitch.get("version") or 1) + 1
