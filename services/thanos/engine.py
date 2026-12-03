@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
+from services.thanos import country_focus as CF
 from services.thanos import model as M
 from services.thanos import signals as S
 from services.thanos.profile import CreatorProfile, load_profile
@@ -145,7 +146,7 @@ def _contact_sql(require: str, atlas: bool = False) -> str:
 
 
 def candidates_sql(require: str, *, categories: bool, reach_cap: bool, only_ids: bool, fresh: bool,
-                   atlas: bool = False) -> str:
+                   atlas: bool = False, focus: bool = False) -> str:
     from services.roster_demand import ROSTER_DEMAND_JOIN, ROSTER_DEMAND_SELECT
     where = [
         "COALESCE(b.status, 'published') = 'published'",
@@ -177,7 +178,8 @@ def candidates_sql(require: str, *, categories: bool, reach_cap: bool, only_ids:
         {"LEFT JOIN brand_eligibility be ON be.brand_id = b.id" if atlas else ""}
         WHERE {' AND '.join(where)}
           {_contact_sql(require, atlas)}
-        ORDER BY COALESCE(roster_demand.is_open, 0) DESC,
+        ORDER BY {"(b.website ILIKE ANY(%(focus_sites)s) OR COALESCE(b.regions::text, '') ILIKE ANY(%(focus_regions)s)) DESC," if focus else ""}
+                 COALESCE(roster_demand.is_open, 0) DESC,
                  (b.gifting_confirmed_at IS NOT NULL OR COALESCE(s.ugc_style, FALSE)) DESC,
                  md5(concat_ws(':', b.id::text, %(seed)s))
         LIMIT %(limit)s
@@ -386,6 +388,7 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
         out.starter = True
 
     atlas = _atlas_on(conn)
+    focus = CF.focus_of(prof.notes)  # 'focus on Canadian brands' (Polly save_profile_facts.brand_country)
     skip = {int(i) for i in exclude_ids or [] if str(i).isdigit()}
     if only_ids is None:  # scoring named brands never hides them
         skip |= set(prof.pitched_ids)
@@ -441,10 +444,10 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
         if shape["only_ids"] and not ids:
             continue
         sql_shape = {k: v for k, v in shape.items() if k != "proven"}
-        rows = _fetch(conn, candidates_sql(cfg["require"], atlas=atlas, **sql_shape), {
+        rows = _fetch(conn, candidates_sql(cfg["require"], atlas=atlas, focus=bool(focus), **sql_shape), {
             "skip": list(skip | set(picked)) or [0], "excluded": prof.excluded_categories or [_NONE],
             "cats": cats or [_NONE], "cap": cap, "ids": [int(i) for i in ids] or [0],
-            "seed": seed, "limit": PER_LEVEL,
+            "seed": seed, "limit": PER_LEVEL, **CF.sql_params(focus),
         })
         out.considered += len(rows)
         floor = MIN_FIT if level <= 2 else WIDE_MIN_FIT
@@ -489,7 +492,8 @@ def rank(conn, creator_id: int, surface: str = "polly", n: int = 6, *,
                     not prof.roster_categories
                     or str(brand.get("category") or "").lower() in prof.roster_categories),
                 verified_contact=bool(brand.get("verified_contact")), fit=fit_score, lane=lane,
-                region_ok=_region_ok(brand, prof), too_big=too_big)
+                region_ok=_region_ok(brand, prof), too_big=too_big,
+                country_focus=CF.multiplier(brand, focus) if focus else None)
             sc = M.score(facts, prof.followers, stats.total,
                          stats.for_category_band(brand.get("category"), prof.band), ev, band_ev,
                          explore_seed=f"{seed}:{bid}" if explore else None, starter=bool(starter))

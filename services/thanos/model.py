@@ -111,6 +111,7 @@ class Facts:
     lane: str = "core"              # core | related | wide
     region_ok: Optional[bool] = None
     too_big: bool = False           # household name that ignores small creators
+    country_focus: Optional[float] = None  # creator asked for brands from one country (thanos.country_focus)
 
 
 @dataclass
@@ -225,7 +226,9 @@ def multipliers(facts: Facts, followers: Optional[int], ev: Optional[Evidence],
         out["company"] = 0.5
     if facts.too_big:
         out["too_big"] = 0.3
-    if facts.region_ok is False:
+    if facts.country_focus is not None:
+        out["country_focus"] = float(facts.country_focus)  # replaces the plain shipping check
+    elif facts.region_ok is False:
         out["region"] = 0.5
     if facts.fit is not None:
         fit = min(max(float(facts.fit), 0.0), 100.0)
