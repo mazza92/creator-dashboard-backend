@@ -113,6 +113,9 @@ def gmail_email(first_name: str, facts: Dict[str, Any], unsubscribe_url: str = "
     from services.polly_alerts import render_email
     from services.pro_trial import _link
 
+    relay = _relay_first(facts)
+    if relay:
+        return relay(first_name, facts, unsubscribe_url)
     if facts.get("no_inbox"):
         address = escape(str(facts.get("address") or "the Google account you connected"))
         subject = "Connect a Gmail address so I can send your pitches"
@@ -144,7 +147,47 @@ def gmail_email(first_name: str, facts: Dict[str, Any], unsubscribe_url: str = "
     alt = no_gmail_option(GMAIL_KIND)
     if alt:
         lines.append(alt["line"])
-        buttons.append(alt["button"])
+        one_tap = _one_tap(facts, GMAIL_KIND)
+        buttons.append({**alt["button"], "href": one_tap} if one_tap else alt["button"])
+    return {"subject": subject, "html": render_email(first_name, subject, lines, buttons, unsubscribe_url)}
+
+
+def _one_tap(facts: Dict[str, Any], campaign: str) -> str:
+    """Signed link that switches this creator to Send without Gmail in one tap (no login), or ''."""
+    from services.pitch_relay import optin_link
+    return optin_link(int(facts["creator_id"]), campaign) if facts.get("creator_id") else ""
+
+
+def _relay_first(facts: Dict[str, Any]) -> Optional[Callable]:
+    """Dec 2026 (Tiffany, iCloud): a creator whose Newcollab email isn't Gmail can't connect it, so the relay is the
+    main button for them. Not when they already connected a Google account (revoked / no inbox): that's a fix."""
+    from services.pitch_relay import is_gmail_address, relay_available
+    email = facts.get("account_email")
+    if (not email or is_gmail_address(email) or facts.get("revoked") or facts.get("no_inbox")
+            or not relay_available()):
+        return None
+    return relay_first_email
+
+
+def relay_first_email(first_name: str, facts: Dict[str, Any], unsubscribe_url: str = "",
+                      kind: str = GMAIL_KIND) -> Dict[str, str]:
+    from services.polly_alerts import render_email
+    from services.pro_trial import _link
+
+    address = escape(str(facts.get("account_email") or "your email"))
+    subject = "One tap and your pitches start going out"
+    lines = [f"You signed up with <strong>{address}</strong>. That isn't a Gmail inbox, so Google won't let me "
+             "send from it, and right now nothing goes out."]
+    waiting = _waiting_line(int(facts.get("waiting") or 0))
+    if waiting:
+        lines.append(waiting)
+    lines += [f"Tap below and I send your pitches as <strong>you via Newcollab</strong>. When a brand replies, it "
+              f"lands straight in <strong>{address}</strong>. Nothing to connect.",
+              "I start on your next send day and follow up on day 4."]
+    buttons = [{"label": "Start sending my pitches",
+                "href": _one_tap(facts, kind) or _link("/creator/dashboard/for-you", kind, {"autopilot": "no_gmail"})},
+               {"label": "I have Gmail, connect it", "href": _link("/creator/dashboard/for-you", kind,
+                                                                   {"autopilot": "connect_gmail"})}]
     return {"subject": subject, "html": render_email(first_name, subject, lines, buttons, unsubscribe_url)}
 
 
@@ -179,6 +222,12 @@ def chat_note(kind: str, facts: Dict[str, Any]) -> Dict[str, Any]:
                 "⚠️ I can't send your pitches yet: Gmail isn't connected.")
         text = f"{head}{tail} Connect it in **Autopilot** and I'll send on your next send day."
         label = "Connect Gmail"
+        if _relay_first(facts):
+            email = facts.get("account_email")
+            return {"text": (f"⚠️ I can't send your pitches yet: {email} isn't a Gmail inbox, so Google won't let me "
+                             f"send from it.{tail} Open **Autopilot** and tap **Send without Gmail**: I send as you "
+                             f"via Newcollab and brands reply to {email}."),
+                    "chips": [{"id": "autopilot", "label": "Send without Gmail", "action": "autopilot"}]}
         from services.pitch_relay import relay_available
         if relay_available():
             text += " No Gmail? Tap **Send without Gmail** there: I send as you via Newcollab."
@@ -194,6 +243,7 @@ def _candidates(conn, limit: int) -> List[Dict[str, Any]]:
     cur.execute(
         """
         SELECT c.id AS creator_id, c.subscription_status,
+               (SELECT u.email FROM users u WHERE u.id = c.user_id) AS account_email,
                c.subscription_started_at AS pro_since,
                COALESCE(a.enabled, TRUE) AS enabled,
                CASE WHEN a.enabled IS FALSE THEN a.updated_at END AS paused_since,
@@ -254,7 +304,8 @@ def email_autopilot_blocked(conn, limit: int = 40, dry_run: bool = False, send_f
         who = _recipient(conn, cid) or _billing_recipient(conn, cid)
         if not who:
             continue
-        facts = {"waiting": row.get("waiting"), "enabled": row.get("enabled", True),
+        facts = {"creator_id": cid, "account_email": row.get("account_email"),
+                 "waiting": row.get("waiting"), "enabled": row.get("enabled", True),
                  "revoked": bool(row.get("revoked_at")), "paused_since": row.get("paused_since"),
                  "no_inbox": row.get("gmail_error") == "no_gmail_inbox", "address": row.get("gmail_address"),
                  "failed": last_gmail_failure(conn, cid) if kind == GMAIL_KIND else None}
@@ -275,6 +326,91 @@ def email_autopilot_blocked(conn, limit: int = 40, dry_run: bool = False, send_f
                 pass
         result = send(test_email or who["email"], mail["subject"], mail["html"], unsub, kind)
         _log_email(conn, cid, kind, None, None, mail["subject"], result)
+        item["ok"] = bool(result.get("success"))
+        out.append(item)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# One-time offer (Dec 2026): every Pro creator who still can't send gets one email with a one-tap switch
+# ---------------------------------------------------------------------------
+
+OFFER_KIND = "relay_offer"
+
+
+def offer_email(first_name: str, facts: Dict[str, Any], unsubscribe_url: str = "") -> Dict[str, str]:
+    """Non-Gmail address: the relay-first email. Gmail address: both ways, the one tap first."""
+    from services.pitch_relay import is_gmail_address
+    from services.polly_alerts import render_email
+    from services.pro_trial import _link
+
+    if not is_gmail_address(facts.get("account_email")):
+        return relay_first_email(first_name, facts, unsubscribe_url, kind=OFFER_KIND)
+    address = escape(str(facts.get("account_email") or "your own inbox"))
+    subject = "Your pitches are written. Want me to send them without Gmail?"
+    lines = ["You're on Pro, but Gmail isn't connected yet, so Autopilot can't send your pitches."]
+    waiting = _waiting_line(int(facts.get("waiting") or 0))
+    if waiting:
+        lines.append(waiting)
+    lines += [f"If connecting Gmail is a hassle, skip it: tap below and I send your pitches as <strong>you via "
+              f"Newcollab</strong>. When a brand replies, it lands straight in <strong>{address}</strong>.",
+              "Prefer pitches from your own Gmail address? Connect it instead, it takes 30 seconds."]
+    buttons = [{"label": "Send without Gmail",
+                "href": _one_tap(facts, OFFER_KIND) or _link("/creator/dashboard/for-you", OFFER_KIND,
+                                                             {"autopilot": "no_gmail"})},
+               {"label": "Connect Gmail", "href": _link("/creator/dashboard/for-you", OFFER_KIND,
+                                                        {"autopilot": "connect_gmail"})}]
+    return {"subject": subject, "html": render_email(first_name, subject, lines, buttons, unsubscribe_url)}
+
+
+def offer_candidates(conn) -> List[Dict[str, Any]]:
+    """Paying Pro creators (active or trialing) with no way to send who never got the offer."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute("""
+        SELECT c.id AS creator_id, u.email AS account_email,
+               (SELECT COUNT(*) FROM polly_autopilot_queue q
+                WHERE q.creator_id = c.id AND q.status IN ('draft', 'approved', 'failed'))::int AS waiting
+        FROM creators c
+        JOIN users u ON u.id = c.user_id
+        LEFT JOIN polly_autopilot a ON a.creator_id = c.id
+        LEFT JOIN polly_gmail_accounts g ON g.creator_id = c.id AND g.revoked_at IS NULL
+        WHERE (c.unlocks_tier = 'pro' OR LOWER(COALESCE(c.subscription_tier, '')) = 'pro')
+          AND LOWER(COALESCE(c.subscription_status, '')) IN ('active', 'trialing')
+          AND g.creator_id IS NULL AND COALESCE(a.send_via, 'gmail') <> 'newcollab'
+          AND NOT EXISTS (SELECT 1 FROM polly_email_log l WHERE l.creator_id = c.id AND l.kind = %s AND l.ok)
+        ORDER BY c.id""", (OFFER_KIND,))
+    return [dict(r) for r in cur.fetchall()]
+
+
+def send_relay_offer(conn, dry_run: bool = True, test_email: str = "", send_fn: Optional[Callable] = None,
+                     limit: int = 100) -> List[Dict[str, Any]]:
+    """Run once by an admin. dry_run lists who would get what; test_email sends every email to one inbox instead
+    (and logs nothing, so the real run still goes out)."""
+    from services.pitch_relay import is_gmail_address, relay_available
+    from services.polly_alerts import _default_send, _log_email, _recipient, _unsubscribe_url, ensure_alert_tables
+    from services.pro_trial import _billing_recipient
+
+    if not relay_available():
+        return []
+    ensure_alert_tables(conn)
+    send = send_fn or _default_send
+    out = []
+    for row in offer_candidates(conn)[:limit]:
+        cid = row["creator_id"]
+        who = _recipient(conn, cid) or _billing_recipient(conn, cid)
+        if not who:
+            continue
+        facts = {"creator_id": cid, "account_email": row["account_email"], "waiting": row["waiting"]}
+        unsub = _unsubscribe_url(who["user_id"])
+        mail = offer_email(who["first"], facts, unsub)
+        item = {"creator_id": cid, "to": who["email"], "subject": mail["subject"],
+                "gmail_address": is_gmail_address(row["account_email"]), "waiting": row["waiting"]}
+        if dry_run:
+            out.append(item)
+            continue
+        result = send(test_email or who["email"], mail["subject"], mail["html"], unsub, OFFER_KIND)
+        if not test_email:
+            _log_email(conn, cid, OFFER_KIND, None, None, mail["subject"], result)
         item["ok"] = bool(result.get("success"))
         out.append(item)
     return out
