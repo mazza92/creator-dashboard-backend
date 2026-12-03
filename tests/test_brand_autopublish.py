@@ -170,3 +170,72 @@ class TestMetaShare(unittest.TestCase):
         self.assertEqual(profiled.count(ap.META), 13)
         self.assertIn("curated", profiled)
         self.assertEqual(recorded, [7])
+
+
+class TestDailyUgcSources(unittest.TestCase):
+    """Dec 3 2026: Meta brands no longer run out of tries while Hunter has no credits, and TikTok Radar brands get a
+    contact found and verified each run so they can publish live."""
+
+    def test_waiting_on_hunter(self):
+        self.assertTrue(ap.waiting_on_hunter(["inbox: email status unverified"], hunter_ok=False))
+        self.assertFalse(ap.waiting_on_hunter(["inbox: email status unverified"], hunter_ok=True))
+        self.assertFalse(ap.waiting_on_hunter(["inbox: email status unverified", "logo: missing"], hunter_ok=False))
+        self.assertFalse(ap.waiting_on_hunter([], hunter_ok=False))
+
+    def _meta(self, missing, hunter_ok):
+        tried = []
+        with mock.patch("services.db_ddl.ensure_columns"), \
+                mock.patch.object(ap, "_drafts", return_value=[dict(GOOD, source=ap.META,
+                                                                    logo_url="https://img.logo.dev/glow.co",
+                                                                    description="Clean skincare for sensitive skin, loved by creators.")]), \
+                mock.patch.object(ap, "_other_drafts", return_value=[]), \
+                mock.patch.object(ap, "_radar_drafts", return_value=[]), \
+                mock.patch.object(ap, "_enrich"), \
+                mock.patch("services.brand_quality_gate.evaluate", return_value={"pass": False, "reasons": missing}), \
+                mock.patch.object(ap, "_hunter_ok", return_value=hunter_ok), \
+                mock.patch.object(ap, "_publish"), \
+                mock.patch.object(ap, "_tried", side_effect=lambda c, b: tried.append(b)):
+            out = ap.run(mock.MagicMock())
+        return out, tried
+
+    def test_meta_keeps_its_tries_while_hunter_is_out(self):
+        out, tried = self._meta(["inbox: email status unverified"], hunter_ok=False)
+        self.assertEqual((tried, out["waiting_on_hunter"]), ([], 1))
+
+    def test_meta_spends_a_try_for_a_real_problem(self):
+        _out, tried = self._meta(["safety: cannabis"], hunter_ok=False)
+        self.assertEqual(tried, [1])
+
+    def test_radar_contact_is_saved_and_verified(self):
+        conn = mock.MagicMock()
+        radar = {**GOOD, "id": 40, "contact_email": None, "email_status": None, "website": None, "discovered_id": 7,
+                 "source": ap.RADAR}
+        verified = []
+
+        def verify(c, brand):
+            verified.append(brand["contact_email"])
+            return "valid"
+
+        with mock.patch("services.db_ddl.ensure_columns"), \
+                mock.patch.object(ap, "_drafts", return_value=[]), \
+                mock.patch.object(ap, "_other_drafts", return_value=[]), \
+                mock.patch.object(ap, "_radar_drafts", return_value=[radar]), \
+                mock.patch("services.radar_contact.find_contact",
+                           return_value={"email": "Creators@Glow.co", "website": "https://glow.co"}) as find, \
+                mock.patch.object(ap, "_verify_inbox", side_effect=verify):
+            out = ap.run(conn)
+        find.assert_called_once_with(conn, 7)
+        self.assertEqual(verified, ["creators@glow.co"])
+        self.assertEqual((out["radar_checked"], out["radar_contacts"], out["radar_verified"]), (1, 1, 1))
+        sql = [c.args[0] for c in conn.cursor.return_value.execute.call_args_list]
+        self.assertTrue(any("SET contact_email = %s, email_status = 'unverified'" in q for q in sql))
+
+    def test_radar_is_live_by_default(self):
+        import os
+        os.environ.pop("ATLAS_AUTOPUBLISH_LIVE", None)
+        self.assertEqual(ap.modes()[ap.RADAR], ap.LIVE)
+
+    def test_publish_records_when(self):
+        conn = mock.MagicMock()
+        ap._publish(conn, 5)
+        self.assertIn("published_at = NOW()", conn.cursor.return_value.execute.call_args.args[0])
