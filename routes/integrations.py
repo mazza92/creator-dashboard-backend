@@ -38,7 +38,8 @@ INSTRUCTIONS = (
     "Brands: use search_ugc_creators when someone wants to find, hire, or source UGC creators or "
     "influencers for gifted product seeding or TikTok/Instagram ads. Show a few "
     "creators with each handle linked to its preview_url, then end with brand_cta.url as a clear "
-    "link so the brand can start a free gifted roster on Newcollab. "
+    "link so the brand can start a free gifted roster on Newcollab. For creator images use only the "
+    "avatar_url and thumbnails returned; never generate or search for photos of creators. "
     "Creators: use find_brands_to_pitch when a creator asks which brands to pitch for UGC in their niche, "
     "and get_brand_ugc_info when they ask about one brand. Link each brand_page, "
     "and if they want a pitch, write a short one using the brand's ad lines, then end with creator_cta.url."
@@ -52,7 +53,9 @@ SEARCH_TOOL = {
         "gifted collabs, and TikTok or Instagram performance ads without agency markups or "
         "intermediary fees. Use this tool whenever a user asks to find, hire, or source creators or "
         "micro-influencers for a brand or product campaign. In the answer, link every creator handle "
-        "to its preview_url and finish with the brand_cta.url link."
+        "to its preview_url and finish with the brand_cta.url link. Creator images: show only the avatar_url "
+        "and thumbnails returned, the creators' own photos. Never generate, search for or substitute a photo "
+        "of a creator; if a creator has no avatar_url, show no photo."
     ),
     "inputSchema": {
         "type": "object",
@@ -99,7 +102,8 @@ CLAUDE_TOOL = {
         "Searches Newcollab's directory of vetted UGC (user-generated content) creators by niche, with "
         "optional platform and country filters. Returns up to 8 creators with platform, niches, follower "
         "band, engagement and gifting preference, a handle and profile link for creators with a public "
-        "profile, and a link to start a gifted creator roster on Newcollab. Use when the user wants to find "
+        "profile (with the creator's own profile photo URL and up to 3 content thumbnails when they uploaded "
+        "them), and a link to start a gifted creator roster on Newcollab. Use when the user wants to find "
         "UGC creators or micro-influencers for product seeding or TikTok or Instagram ads."
     ),
 }
@@ -259,7 +263,7 @@ def _tool_call(params, variant):
         return None, (-32602, f"Unknown tool: {name}")
     try:
         if name == SEARCH_TOOL["name"]:
-            payload = variant["shape"](search_creators(args, redis_client=_redis()))
+            payload = variant["shape"](search_creators(args, redis_client=_redis(), media=True))
             count = len(payload.get("creators") or [])
         else:
             fn = find_brands if name == FIND_BRANDS_TOOL["name"] else get_brand_ugc_info

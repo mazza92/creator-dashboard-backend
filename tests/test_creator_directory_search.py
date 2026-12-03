@@ -277,3 +277,38 @@ class TestMcp(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConnectorPhotos(unittest.TestCase):
+    """Dec 2026: ChatGPT showed made-up faces next to our creators because the connector sent no photo."""
+
+    def test_connector_sends_real_photos_without_reordering_or_paging(self):
+        from services.creator_directory_search import PHOTO_RULE
+
+        rows = [_row(i, ["skincare"], kit=f"k{i}", followers=5000) for i in range(1, 4)]
+        rows[2]["avatar_url"] = "https://x.supabase.co/me.jpg"
+        rows[2]["thumbnails"] = ["https://x.supabase.co/t.jpg"]
+        plain = build_response(rows, "skincare", "all", None, 3)
+        withphotos = build_response(rows, "skincare", "all", None, 3, media=True, visual_first=False)
+        self.assertEqual([c["handle"] for c in plain["creators"]], [c["handle"] for c in withphotos["creators"]])
+        card = next(c for c in withphotos["creators"] if c["handle"] == "@k3")
+        self.assertEqual(card["avatar_url"], "https://x.supabase.co/me.jpg")
+        self.assertEqual(card["thumbnails"], ["https://x.supabase.co/t.jpg"])
+        self.assertNotIn("has_more", withphotos)
+        self.assertIn(PHOTO_RULE, withphotos["how_to_present"])
+        self.assertNotIn("avatar_url", next(c for c in plain["creators"] if c["handle"] == "@k3"))
+
+    def test_private_creators_never_get_a_photo(self):
+        row = _row(1, ["skincare"])
+        row["avatar_url"] = "https://x.supabase.co/private.jpg"
+        self.assertNotIn("avatar_url", serialize(row, "skincare", media=True))
+
+
+class ConnectorTools(unittest.TestCase):
+    def test_chatgpt_and_claude_descriptions(self):
+        from routes.integrations import CLAUDE_TOOL, INSTRUCTIONS, SEARCH_TOOL, VARIANTS
+        self.assertIn("Never generate, search for or substitute a photo", SEARCH_TOOL["description"])
+        self.assertIn("never generate or search for photos", INSTRUCTIONS)
+        self.assertIn("profile photo URL", CLAUDE_TOOL["description"])
+        self.assertNotIn("Never generate", CLAUDE_TOOL["description"])  # Claude's directory wants factual text
+        self.assertNotIn("how_to_present", VARIANTS["claude"]["shape"]({"how_to_present": "x", "creators": []}))
