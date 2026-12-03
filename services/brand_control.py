@@ -314,7 +314,8 @@ def _rescore(conn, brand_id: int) -> None:
 def history(conn, brand_id: int) -> Dict[str, Any]:
     cur = _cur(conn)
     cur.execute("""SELECT id, brand_name, website, category, description, logo_url, contact_email, email_status,
-                          email_verified_at, source, status, created_at, updated_at, instagram_handle, tiktok_handle
+                          email_verified_at, source, status, created_at, updated_at, instagram_handle, tiktok_handle,
+                          hero_product
                    FROM pr_brands WHERE id = %s""", (int(brand_id),))
     brand = cur.fetchone()
     if not brand:
