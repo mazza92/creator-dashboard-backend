@@ -35,6 +35,9 @@ _COLS_DDL = "ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS autopublish_tries IN
 META = "meta_ads_library"
 LIVE, SHADOW = "live", "shadow"
 DEFAULT_MODES = {META: LIVE, "curated": SHADOW, "awin": SHADOW}
+# Meta drafts go first but may use only this share of a run's time and AI profiles, so every other source
+# (curated, awin) is still reached: before this, Meta used the whole run and curated was never judged.
+META_SHARE = 0.5
 DECISIONS_DDL = """
 CREATE TABLE IF NOT EXISTS atlas_publish_decisions (
     brand_id INTEGER PRIMARY KEY,
@@ -261,13 +264,15 @@ def _run(conn, *, limit: int, profiles: int, budget: float, clock: Callable[[], 
     out: Dict[str, Any] = {"drafts": 0, "published": [], "verified": 0, "logos": 0, "profiled": 0,
                            "waiting": {}, "stopped_early": False, "shadow_would_publish": 0, "other_drafts": 0}
     mode_by_source = modes()
+    meta_budget = budget * META_SHARE
+    meta_profiles = profiles - int(profiles * (1 - META_SHARE))  # the rest is kept for the other sources
     for brand in _drafts(conn, limit) if mode_by_source.get(META) == LIVE else []:
-        if clock() - start > budget:
-            out["stopped_early"] = True
+        if clock() - start > meta_budget:
+            out["meta_stopped_early"] = True
             break
         out["drafts"] += 1
         bid = int(brand["id"])
-        _enrich(conn, brand, out, profiles)
+        _enrich(conn, brand, out, meta_profiles)
         try:
             gate = evaluate(conn, bid)  # reads the fresh row, stores the result
         except Exception as err:

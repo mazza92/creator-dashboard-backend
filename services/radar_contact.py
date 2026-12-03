@@ -150,6 +150,21 @@ def _load(conn, discovered_brand_id: int) -> Optional[Dict[str, Any]]:
     return dict(row) if row else None
 
 
+def _hunter_spend(conn, kind: str) -> bool:
+    """Every Hunter call goes through the Atlas budget: paced, logged in hunter_usage, refused when it's spent."""
+    from services.contact_repair import _spend
+
+    try:
+        return _spend(conn, kind)
+    except Exception as err:  # noqa: BLE001 -- the website email still works without Hunter
+        print(f"[radar_contact] Hunter budget check failed: {err}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False
+
+
 def find_contact(conn, discovered_brand_id: int, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
     """{"name", "email", "source", "website", "tiktok_handle"}; cached on the brand for RECHECK."""
     now = now or datetime.now(timezone.utc)
@@ -162,12 +177,12 @@ def find_contact(conn, discovered_brand_id: int, now: Optional[datetime] = None)
                 "website": row.get("website"), "tiktok_handle": row.get("tiktok_handle")}
     domain = domain_of(row.get("website"))
     hunter_email, hunter_score, asked_hunter = "", 999, False
-    if not domain:
+    if not domain and _hunter_spend(conn, "radar_company"):
         domain, hunter_email, hunter_score = hunter_lookup(company=row["name"])
         asked_hunter = True
     email, source = website_email(domain), "website"
     if not email or _service_inbox(email):
-        if not asked_hunter and domain:
+        if not asked_hunter and domain and _hunter_spend(conn, "radar_domain"):
             _, hunter_email, hunter_score = hunter_lookup(domain=domain)
         if hunter_email and (not email or hunter_score < 200):
             email, source = hunter_email, "hunter"
