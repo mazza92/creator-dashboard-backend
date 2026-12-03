@@ -31,10 +31,17 @@ LOW_RES_LOGO = ("google.com/s2/favicons",)
 UNVERIFIED = ("", "unverified", "unknown")
 SENDABLE = ("valid", "catch-all")
 
-_COLS_DDL = "ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS autopublish_tries INTEGER DEFAULT 0"
+_COLS_DDL = """ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS autopublish_tries INTEGER DEFAULT 0;
+ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ"""
 META = "meta_ads_library"
 LIVE, SHADOW = "live", "shadow"
-DEFAULT_MODES = {META: LIVE, "curated": SHADOW, "awin": SHADOW}
+RADAR = "tiktok_radar"
+# Dec 3 2026: TikTok Radar brands (seen gifting creators on TikTok) publish live once Atlas passes them, like Meta.
+DEFAULT_MODES = {META: LIVE, RADAR: LIVE, "curated": SHADOW, "awin": SHADOW}
+RADAR_CONTACTS_PER_RUN = 15  # website first (free), Hunter inside the "publish" budget
+# An unverified inbox only means Hunter hasn't checked it yet (Dec 2026: 92 Meta brands ran out of tries while
+# Hunter had no credits). Those runs don't count as a try.
+_WAITING_ON_HUNTER = ("inbox: email status unverified", "inbox: email status unknown", "inbox: no contact email")
 # Meta drafts go first but may use only this share of a run's time and AI profiles, so every other source
 # (curated, awin) is still reached: before this, Meta used the whole run and curated was never judged.
 META_SHARE = 0.5
@@ -214,9 +221,70 @@ def _profile(conn, brand: Dict[str, Any]) -> bool:
 
 
 def _publish(conn, brand_id: int) -> None:
-    conn.cursor().execute("""UPDATE pr_brands SET status = 'published', updated_at = NOW()
+    conn.cursor().execute("""UPDATE pr_brands SET status = 'published', updated_at = NOW(), published_at = NOW()
                              WHERE id = %s AND status = 'draft'""", (brand_id,))
     conn.commit()
+
+
+def waiting_on_hunter(missing: List[str], hunter_ok: bool) -> bool:
+    """True when the only thing missing is an inbox check Hunter couldn't run today. Pure."""
+    return bool(missing) and not hunter_ok and all(m.startswith(_WAITING_ON_HUNTER) for m in missing)
+
+
+def _hunter_ok(conn) -> bool:
+    try:
+        from services.atlas import budget
+        return budget.allowed(conn, "verify")
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        return True
+
+
+def _radar_drafts(conn, limit: int) -> List[Dict[str, Any]]:
+    """TikTok Radar drafts with no contact yet, the brands most creators were gifted by first."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(f"""SELECT {_DRAFT_COLS}, db.id AS discovered_id
+                    FROM pr_brands b
+                    JOIN discovered_brands db ON db.brand_id = b.id
+                    LEFT JOIN (SELECT discovered_brand_id, COUNT(DISTINCT tiktok_id) AS n FROM brand_signals
+                               GROUP BY 1) s ON s.discovered_brand_id = db.id
+                    WHERE b.source = %s AND b.status = 'draft' AND NULLIF(TRIM(b.contact_email), '') IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM brand_eligibility e WHERE e.brand_id = b.id AND e.level = 'hidden')
+                      AND (db.contact_checked_at IS NULL OR db.contact_checked_at < NOW() - INTERVAL '30 days')
+                    ORDER BY COALESCE(s.n, 0) DESC, b.id DESC LIMIT %s""", (RADAR, limit))
+    return [dict(r) for r in cur.fetchall()]
+
+
+def _radar_contacts(conn, out: Dict[str, Any], limit: int, deadline: Callable[[], bool]) -> None:
+    """Find a contact for Radar drafts (their website first, then Hunter) and verify it, so the brand can publish
+    through the normal Atlas checks on this run or the next."""
+    from services.radar_contact import find_contact
+    for brand in _radar_drafts(conn, limit):
+        if deadline():
+            out["stopped_early"] = True
+            return
+        out["radar_checked"] += 1
+        try:
+            found = find_contact(conn, int(brand["discovered_id"])) or {}
+        except Exception as err:  # noqa: BLE001
+            print(f"[autopublish] radar contact failed for brand {brand['id']}: {err}")
+            conn.rollback()
+            continue
+        email = (found.get("email") or "").strip().lower()
+        if not email:
+            continue
+        conn.cursor().execute("""UPDATE pr_brands SET contact_email = %s, email_status = 'unverified',
+                                     website = COALESCE(NULLIF(website, ''), %s), updated_at = NOW()
+                                 WHERE id = %s""", (email, found.get("website"), int(brand["id"])))
+        conn.commit()
+        out["radar_contacts"] += 1
+        brand.update(contact_email=email, email_status="unverified", website=brand.get("website") or found.get("website"))
+        try:
+            if _verify_inbox(conn, brand) in SENDABLE:
+                out["radar_verified"] += 1
+        except Exception as err:  # noqa: BLE001
+            print(f"[autopublish] radar verify failed for brand {brand['id']}: {err}")
+            conn.rollback()
 
 
 def _tried(conn, brand_id: int) -> None:
@@ -262,7 +330,8 @@ def _run(conn, *, limit: int, profiles: int, budget: float, clock: Callable[[], 
     conn.commit()
     start = clock()
     out: Dict[str, Any] = {"drafts": 0, "published": [], "verified": 0, "logos": 0, "profiled": 0,
-                           "waiting": {}, "stopped_early": False, "shadow_would_publish": 0, "other_drafts": 0}
+                           "waiting": {}, "stopped_early": False, "shadow_would_publish": 0, "other_drafts": 0,
+                           "waiting_on_hunter": 0, "radar_checked": 0, "radar_contacts": 0, "radar_verified": 0}
     mode_by_source = modes()
     meta_budget = budget * META_SHARE
     meta_profiles = profiles - int(profiles * (1 - META_SHARE))  # the rest is kept for the other sources
@@ -281,11 +350,18 @@ def _run(conn, *, limit: int, profiles: int, budget: float, clock: Callable[[], 
             continue
         missing = publish_ready(gate, brand)
         if missing:
-            _tried(conn, bid)
+            if waiting_on_hunter(missing, _hunter_ok(conn)):
+                out["waiting_on_hunter"] += 1
+            else:
+                _tried(conn, bid)
             _wait(out, missing)
         else:
             _publish(conn, bid)
-            out["published"].append({"id": bid, "brand_name": brand.get("brand_name")})
+            out["published"].append({"id": bid, "brand_name": brand.get("brand_name"), "source": META})
+
+    # TikTok Radar: find and verify a contact, so the brands creators are gifted by can publish (Dec 2026).
+    if mode_by_source.get(RADAR) == LIVE:
+        _radar_contacts(conn, out, RADAR_CONTACTS_PER_RUN, lambda: clock() - start > budget)
 
     # Every other source, judged by Atlas (live or shadow per source).
     for brand in _other_drafts(conn, others, mode_by_source):

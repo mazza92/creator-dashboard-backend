@@ -99,6 +99,18 @@ def _publishing(cur, now: datetime) -> Dict[str, Any]:
     cur.execute("""SELECT source, COUNT(*) AS n FROM pr_brands WHERE status = 'draft'
                    AND source IN ('meta_ads_library', 'curated', 'awin', 'tiktok_radar') GROUP BY 1""")
     out["drafts"] = {r["source"]: int(r["n"]) for r in cur.fetchall()}
+    cur.execute("""SELECT 1 FROM information_schema.columns WHERE table_name = 'pr_brands'
+                   AND column_name = 'published_at'""")
+    if cur.fetchone():
+        cur.execute("""SELECT published_at::date AS day, source, COUNT(*) AS n FROM pr_brands
+                       WHERE status = 'published' AND published_at > %s GROUP BY 1, 2 ORDER BY 1 DESC, 2""",
+                    (now - timedelta(days=7),))
+        out["published_by_day"] = [dict(r) for r in cur.fetchall()]
+        today = now.date()
+        out["published_today"] = {}
+        for r in out["published_by_day"]:
+            if r["day"] == today:
+                out["published_today"][r["source"]] = int(r["n"])
     if not _has(cur, "atlas_publish_decisions"):
         return out
     cur.execute("""SELECT source, mode, would_publish, COUNT(*) AS n, MAX(decided_at) AS at
@@ -203,10 +215,10 @@ def overview(conn, now: Optional[datetime] = None) -> Dict[str, Any]:
          "last_at": atlas.get("last_at"),
          "detail": f"{atlas['levels'].get('pitchable', 0):,} pitchable, {atlas['levels'].get('directory', 0):,} "
                    f"directory, {atlas['levels'].get('hidden', 0):,} hidden"},
-        {"key": "publishing", "label": "Autopublish", "tab": "review", "status": status_for(pub_age, 26, 50),
+        {"key": "publishing", "label": "Autopublish", "tab": "sources", "status": status_for(pub_age, 26, 50),
          "last_at": publishing.get("last_at"),
-         "detail": ("curated reviewed, nothing published without you" if pub_age is not None
-                    else "no curated brand reviewed yet")},
+         "detail": (f"{sum((publishing.get('published_today') or {}).values())} brands published today"
+                    + (", curated waits for you" if pub_age is not None else ""))},
         {"key": "thanos", "label": "Thanos sends", "tab": "overview", "status": status_for(send_age, 6, 24),
          "last_at": thanos.get("last_sent_at"),
          "detail": f"{int(thanos.get('sent_24h') or 0)} pitches sent today"},
@@ -274,8 +286,13 @@ def decide(conn, brand_id: int, action: str, note: Optional[str] = None, by: Opt
         raise ValueError("action must be approve, reject or clear")
     set_override(conn, brand_id, decision[action], note=note, by=by)
     if action == "approve":
-        conn.cursor().execute("UPDATE pr_brands SET status = 'published', updated_at = NOW() "
-                              "WHERE id = %s AND status = 'draft'", (int(brand_id),))
+        try:
+            conn.cursor().execute("UPDATE pr_brands SET status = 'published', updated_at = NOW(), published_at = NOW() "
+                                  "WHERE id = %s AND status = 'draft'", (int(brand_id),))
+        except Exception:  # noqa: BLE001 -- published_at arrives with the first autopublish run
+            conn.rollback()
+            conn.cursor().execute("UPDATE pr_brands SET status = 'published', updated_at = NOW() "
+                                  "WHERE id = %s AND status = 'draft'", (int(brand_id),))
         conn.commit()
     _rescore(conn, brand_id)
     return history(conn, brand_id)
