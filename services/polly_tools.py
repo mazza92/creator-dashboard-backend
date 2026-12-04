@@ -493,7 +493,7 @@ def draft_pitch(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
         if unlocks_at:
             state.final_say = persona_followup_too_early(brand_name, unlocks_at)
             state.add_chips([
-                {"id": "checkin_replied", "label": f"I heard back from {brand_name}", "action": "task_act",
+                {"id": "checkin_replied", "label": f"Got a reply from {brand_name}?", "action": "task_act",
                  "brand_id": brand_id, "brand_name": brand_name},
                 {"id": "line_up", "label": "Pitch another brand", "action": "suggest_brands",
                  "skip_discovery": True, "deal": "gifted"},
@@ -1287,7 +1287,13 @@ _EVENTS = {
     "pitch_not_sent": "pitch_not_sent",
     "still_quiet": "still_quiet",
     "kit_published": "portfolio_published",
+    "reply_mistake": "reply_mistake",
 }
+# Dec 2026: replies on the Timeline are what the creator told Polly or tapped; Polly can't read their inbox. A creator
+# who couldn't find "P. Louise's reply" in her email was told it existed, stopped Autopilot and cancelled.
+REPLY_SOURCE_NOTE = ("Replies on their Timeline come from what the creator told you or tapped in Polly: you can't see "
+                     "their inbox. If they can't find a reply, say it was logged from their own tap or message (give "
+                     "the date) and offer to remove it with log_brand_update event=reply_mistake.")
 
 
 def _status_row(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -1321,7 +1327,9 @@ def get_pitch_status(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
             return {"ok": True, "status": "not_tracked", "brand": (row or {}).get("name") or name,
                     "explain": "Nothing is logged for this brand: no pitch sent and no application. "
                                "Say so plainly; offer to draft a pitch."}
-        return {"ok": True, "status": "found", "brand": hit[0].get("name"), "relationship": _status_row(hit[0])}
+        return {"ok": True, "status": "found", "brand": hit[0].get("name"), "relationship": _status_row(hit[0]),
+                "about_replies": REPLY_SOURCE_NOTE,
+                "reply_logged": tracker.reported_reply(state.db(), state.creator_id, hit[0].get("id"))}
     return {"ok": True, "status": "overview", "count": len(rows),
             "relationships": [_status_row(r) for r in rows[:10]]}
 
@@ -1335,7 +1343,7 @@ _VAGUE_REPLY_RE = re.compile(
 
 
 _HEARD_BACK_RE = re.compile(
-    r"^\s*(yes,?\s*|yeah,?\s*)?i\s+(heard|got)\s+back(\s+from\s+[\w&'.\- ]{1,40})?[\s.!]*$", re.I)
+    r"^\s*(yes,?\s*|yeah,?\s*)?(i\s+(heard|got)\s+back|got\s+a\s+reply)(\s+from\s+[\w&'.\- ]{1,40})?[\s.!?]*$", re.I)
 
 
 def vague_reply_text(text: Optional[str]) -> bool:
@@ -1371,6 +1379,23 @@ def outgoing_email_text(text: Optional[str], brand_name: Optional[str]) -> bool:
     return len(brand) >= 3 and greeted.startswith(brand[:12])
 
 
+_GIFTED_RE = re.compile(
+    r"(?i)\b(send(ing)?|sent|ship(ping|ped)?|mail(ing|ed)?|post(ing)?|giv(e|ing))\b.{0,30}\b(products?|goodies|box(es)?|"
+    r"pr|package|kit|samples?|gifts?|stuff|items?)\b|\bgift(ed|ing)?\b|\bfree (product|products|box|stuff)\b")
+_PAID_RE = re.compile(r"(?i)[$€£]\s?\d|\b\d+\s?(usd|eur|gbp|dollars|euros)\b|\bpaid (offer|collab|deal)|"
+                      r"\b(they('ll| will)?|want to) pay\b|\bbudget of\b")
+
+
+def offer_kind(text: Optional[str]) -> Optional[str]:
+    """'paid_offer' / 'gifted_offer' when the creator's own words say what the brand offered, else None."""
+    text = str(text or "")
+    if _PAID_RE.search(text):
+        return "paid_offer"
+    if _GIFTED_RE.search(text):
+        return "gifted_offer"
+    return None
+
+
 def log_brand_update(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
     event = str(args.get("event") or "").strip().lower()
     intent = _EVENTS.get(event)
@@ -1389,6 +1414,15 @@ def log_brand_update(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
             brand = {"id": draft.get("id"), "name": draft.get("name")} if draft else None
         if not brand:
             return {"ok": False, "error": "Which brand? Pass brand_name."}
+    if intent == "reply_mistake":
+        undone = tracker.undo_reported_reply(state.db(), state.creator_id, (brand or {}).get("id"))
+        if not undone.get("removed"):
+            return {"ok": True, "status": "nothing_to_remove", "brand": (brand or {}).get("name"),
+                    "explain": "No reply is logged for this brand, so nothing changed. Say so in one line."}
+        return {"ok": True, "status": "reply_removed", "brand": (brand or {}).get("name"),
+                "logged_on": undone.get("logged_on"),
+                "explain": "The reply that was logged from their tap or message is removed and the brand is back to "
+                           "'pitched' (no reply yet). Say sorry for the confusion in one line, nothing else changed."}
     if intent in _REPLY_KINDS and outgoing_email_text(state.user_text, (brand or {}).get("name")):
         state.add_chips([
             {"id": "reply_sent", "label": "I sent this reply", "action": "task_act",
@@ -1446,6 +1480,11 @@ def log_brand_update(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
     if intent in ("brand_replied_interested", "brand_replied_question"):
         state.reply_logged = True
         state.reply_brand = (brand or {}).get("name") or state.reply_brand
+    win = offer_kind(state.user_text) if intent == "brand_replied_interested" else None
+    if win and (brand or {}).get("id"):
+        # Dec 2026: "Yess they are sending me goodies" never reached the Tracker, so the creator's only win didn't
+        # show and she later closed the card. A gifted or paid yes now moves the Tracker like the check-in buttons.
+        tracker._tracker_deal(state.db(), state.creator_id, brand.get("id"), brand.get("name") or "", win)
     if intent == "pitch_not_sent" and brand:
         state.notes = unmark_pitched(state.notes, brand)
     state.add_chips(result.get("chips") or [])
@@ -2118,7 +2157,10 @@ TOOLS: List[Dict[str, Any]] = [
         "description": "Record any news the creator reports about a brand: a reply (interested, rejected, "
                        "question), PR shipped or received, content posted, payment, bounce, the pitch "
                        "wasn't actually sent, or still no reply. Call it even if the brand isn't in "
-                       "tracker_tasks; the server finds it. Also kit_published.",
+                       "tracker_tasks; the server finds it. Also kit_published. 'They're sending me products / "
+                       "goodies / a box' is a gifted yes: replied_interested (the Tracker records the gifted win). "
+                       "reply_mistake when a logged reply wasn't real: they tapped by mistake, they can't find "
+                       "it, or 'they didn't actually reply' (the reply is removed).",
         "parameters": _obj({
             "event": {**_STR, "enum": sorted(_EVENTS)},
             "brand_name": _STR,

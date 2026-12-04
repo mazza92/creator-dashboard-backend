@@ -35,7 +35,10 @@ MANUAL_BATCH = 6
 SEND_WINDOW_UTC = (13, 21)
 WEEKDAYS = (0, 1, 2, 3, 4)
 DEAL_FOCUS = ("auto", "gifted", "paid")
-DEFAULT_FOLLOWUPS = 2
+# Dec 2026 churn audit: 52 queued follow-ups after 82 pitches read as spam to a new creator, who cancelled in a
+# week. One follow-up by default (creators can still pick 2), and none in a creator's first week on Pro.
+DEFAULT_FOLLOWUPS = 1
+FIRST_WEEK = timedelta(days=7)
 # Gap before each follow-up: day 4 after the pitch, then 6 more days (day 10).
 FOLLOWUP_GAPS = (timedelta(days=4), timedelta(days=6))
 FOLLOWUP_AFTER = FOLLOWUP_GAPS[0]
@@ -893,7 +896,7 @@ def _default_headsup_email(conn, creator_id: int, brands: List[Dict[str, Any]]) 
         + ". Tomorrow I send a short follow-up in the same Gmail thread.",
         "If one already replied, tap it and I'll hold that follow-up.",
     ]
-    buttons = [{"label": f"I heard back from {b['brand_name']}", "href": chip_link(
+    buttons = [{"label": f"Got a reply from {b['brand_name']}?", "href": chip_link(
         "checkin_replied", brand_id=b["brand_id"], brand_name=b["brand_name"], kind="autopilot_headsup")}
         for b in brands[:3]]
     result = _default_send(who["email"], subject, render_email(who["first"], subject, lines, buttons, unsub),
@@ -961,7 +964,7 @@ def daily_line(facts: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         parts.append(f"✉️ **Lined up:** {_bold(nxt, 3)}. They go out from your Gmail, a few each weekday.")
     if not parts:
         return None
-    chips = [{"id": "checkin_replied", "label": f"I heard back from {b['brand_name']}", "action": "task_act",
+    chips = [{"id": "checkin_replied", "label": f"Got a reply from {b['brand_name']}?", "action": "task_act",
               "brand_id": b["brand_id"], "brand_name": b["brand_name"]} for b in tomorrow[:3]]
     return {"text": "\n\n".join(parts), "chips": chips}
 
@@ -1016,6 +1019,16 @@ _ACTIVE_JOIN = f"""
 # Pitches a creator sent from Gmail in one tap (the first free ones too) get Polly's follow-ups on day 4 and 10
 # even without Pro: following up is part of doing the job, and most replies come after a follow-up.
 FIRST_PITCHES = "first_pitches"
+def first_week_ends(pro_since: Any, now: datetime) -> Optional[datetime]:
+    """When a creator is in their first week on Pro: the moment it ends (follow-ups wait until then), else None."""
+    if not pro_since:
+        return None
+    if getattr(pro_since, "tzinfo", None) is None:
+        pro_since = pro_since.replace(tzinfo=timezone.utc)
+    ends = pro_since + FIRST_WEEK
+    return ends if ends > now else None
+
+
 _FOLLOWUP_JOIN = f"""
     LEFT JOIN polly_autopilot a ON a.creator_id = q.creator_id
     LEFT JOIN polly_gmail_accounts g ON g.creator_id = q.creator_id AND g.revoked_at IS NULL
@@ -1257,7 +1270,7 @@ def run_autopilot(
         out["pitches"] += 1
 
     warn = _due(conn, f"""
-        SELECT q.* FROM polly_autopilot_queue q {_FOLLOWUP_JOIN}
+        SELECT q.*, pc.subscription_started_at AS pro_since FROM polly_autopilot_queue q {_FOLLOWUP_JOIN}
         WHERE q.followup_status = 'scheduled' AND q.followup_due_at - %s <= %s AND COALESCE(a.enabled, TRUE)
         LIMIT %s
     """, (HEADSUP_BEFORE, now, limit))
@@ -1266,6 +1279,11 @@ def run_autopilot(
         cid, bid, name = item["creator_id"], item["brand_id"], item.get("brand_name") or "the brand"
         if _brand_closed(conn, cid, bid, item.get("sent_at")):
             _set(conn, item["id"], followup_status="cancelled")
+            continue
+        quiet_until = first_week_ends(item.get("pro_since"), now)
+        if quiet_until:
+            _set(conn, item["id"], followup_due_at=quiet_until)
+            out["followups_held_first_week"] = out.get("followups_held_first_week", 0) + 1
             continue
         _set(conn, item["id"], followup_status="headsup", headsup_at=now,
              followup_due_at=max(item["followup_due_at"], now + HEADSUP_MIN_NOTICE))

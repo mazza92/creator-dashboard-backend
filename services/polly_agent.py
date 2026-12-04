@@ -291,7 +291,7 @@ def _needs(tracker: Dict[str, Any], activity: Dict[str, Any], drafts: int, now: 
                 needs.append({"kind": "reply", "title": f"{name}: {nxt.get('label')}",
                               "text": "They wrote back. Tell me what they said and I'll draft your answer.",
                               "actions": [{"label": "Help me answer", "chip": {
-                                  "id": "checkin_replied", "label": f"I heard back from {name}", "action": "task_act",
+                                  "id": "checkin_replied", "label": f"Got a reply from {name}?", "action": "task_act",
                                   "brand_id": card.get("brand_id"), "brand_name": name}}]})
     if drafts:
         needs.append({"kind": "drafts", "title": f"{drafts} pitch{'es' if drafts > 1 else ''} waiting for you",
@@ -304,7 +304,7 @@ def _needs(tracker: Dict[str, Any], activity: Dict[str, Any], drafts: int, now: 
         twice = " twice" if "times" in (item.get("text") or "") else ""
         opens = early.get(str(item["brand_id"])) or early.get(name.strip().lower())
         actions = [{"label": "They contacted me", "chip": {
-            "id": "checkin_replied", "label": f"I heard back from {name}", "action": "task_act",
+            "id": "checkin_replied", "label": f"Got a reply from {name}?", "action": "task_act",
             "brand_id": item["brand_id"], "brand_name": name}}]
         if opens:
             actions.append({"label": f"Follow-up opens {opens.strftime('%a')}", "disabled": True})

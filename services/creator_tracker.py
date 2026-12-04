@@ -304,6 +304,10 @@ ACTIONS = {
 }
 
 
+# Stages after the deal was agreed: closing the card from here is the creator wrapping up, not the brand passing.
+WON_STAGES = ("booked", "shipped", "arrived", "posted", "paid", "done")
+
+
 def _dollars_to_cents(raw: Any) -> Optional[int]:
     if raw in (None, ""):
         return None
@@ -356,6 +360,11 @@ def record_deal(conn, creator_id: int, brand_id: Optional[int], action: str, *, 
              deliverables, reason))
     deal = dict(cur.fetchone())
     conn.commit()
+    if action == "closed" and existing and existing.get("stage") in WON_STAGES:
+        # Closing a deal the brand already offered (gifted box sent, paid deal done) isn't the brand passing.
+        # Dec 2026: XPN sent a creator products, she closed the card, and it logged "brand rejected" (which also
+        # counts against the brand in Thanos).
+        reply_event = None
     if brand_id and log_event:
         _log_event(conn, creator_id, brand_id, name, action, reply_event, deal)
     return deal
@@ -388,7 +397,8 @@ def _log_event(conn, creator_id, brand_id, name, action, reply_event, deal) -> N
             "closed": f"Closed · {name}",
         }
         event_type = reply_event or {"posted": "content_posted", "arrived": "pr_received", "shipped": "pr_shipped",
-                                     "paid": "milestone", "booked": "milestone"}.get(action, "milestone")
+                                     "paid": "milestone", "booked": "milestone",
+                                     "closed": "dropped"}.get(action, "milestone")
         add_event(conn, creator_id, event_type, labels.get(action, name), brand_id=brand_id,
                   event_data={"deal_id": deal.get("id"), "action": action, "value_cents": deal.get("value_cents")})
     except Exception as err:

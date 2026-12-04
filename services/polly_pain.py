@@ -68,6 +68,7 @@ REPLY_KIND_CHIPS = [
     {"id": "checkin_paid", "label": "Paid offer", "action": "task_act"},
     {"id": "checkin_question", "label": "They asked something", "action": "task_act"},
     {"id": "checkin_passed", "label": "They passed", "action": "task_act"},
+    {"id": "checkin_mistake", "label": "No reply, I tapped by mistake", "action": "task_act"},
 ]
 
 
