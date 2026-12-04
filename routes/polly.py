@@ -3087,6 +3087,49 @@ def _log_send_on_open(conn, creator_id, brand_id, brand_name=None):
     return True
 
 
+def _drawer_swap(conn, creator_id, state, swap_out):
+    """Pitch drawer: free creator swaps one written-but-unsent pitch for this brand (once a month, like chat)."""
+    from services.polly_tools import free_swap_used, record_free_swap
+    from services.unlock_quota import pending_send_ids, release_unsent
+    try:
+        old = int(swap_out or 0)
+    except (TypeError, ValueError):
+        old = 0
+    if not old or free_swap_used(state.notes):
+        return False
+    try:
+        cur = conn.cursor()
+        if old not in pending_send_ids(cur, creator_id) or not release_unsent(cur, creator_id, old):
+            conn.rollback()
+            return False
+        conn.commit()
+        record_free_swap(state.notes)
+        return True
+    except Exception as err:  # noqa: BLE001
+        print(f"[Polly] drawer swap skipped creator={creator_id}: {err}")
+        conn.rollback()
+        return False
+
+
+def _waiting_pitches(conn, creator_id, notes):
+    from services.polly_tools import free_swap_used
+    from services.unlock_quota import pending_send_ids
+    try:
+        cur = conn.cursor()
+        ids = sorted(pending_send_ids(cur, creator_id))
+        brands = []
+        if ids:
+            cur.execute("SELECT id, brand_name FROM pr_brands WHERE id = ANY(%s)", (ids,))
+            names = {int(r[0] if not isinstance(r, dict) else r["id"]): (r[1] if not isinstance(r, dict) else r["brand_name"])
+                     for r in cur.fetchall()}
+            brands = [{"id": i, "name": names.get(i) or "a brand"} for i in ids]
+        return {"brands": brands, "can_swap": not free_swap_used(notes)}
+    except Exception as err:  # noqa: BLE001
+        print(f"[Polly] waiting pitches skipped creator={creator_id}: {err}")
+        conn.rollback()
+        return {"brands": [], "can_swap": False}
+
+
 def _pitch_style(pitch, notes):
     """The tone and opening this pitch was written with, plus the choices the drawer offers."""
     from services.pitch_writer import profile_from_notes, style_options
@@ -3132,6 +3175,7 @@ def pitch_draft():
         for key in ("tone", "angle"):
             if isinstance(body.get(key), str) and body[key]:
                 args[key] = body[key]
+        swapped = _drawer_swap(conn, creator_id, state, body.get("swap_out"))
         result = run_tool(state, "draft_pitch", args)
         save_thread(conn, creator_id, thread.get("messages") or [], thread.get("suggested_brands") or [],
                     notes=state.notes)
@@ -3157,6 +3201,10 @@ def pitch_draft():
             "gmail_connected": gmail,
             "balance": state.balance,
             "style": _pitch_style(pitch, notes),
+            "swapped": swapped,
+            # Free creator whose pitches are all written and unsent: which brands, and whether one swap is left.
+            "waiting": _waiting_pitches(conn, creator_id, state.notes)
+            if str(result.get("status") or "").startswith("pitches_waiting") else None,
             # Being verified and the one preview pitch is used: the app shows the lock, not "try again".
             "verification_locked": result.get("status") == "preview_used",
         }))
