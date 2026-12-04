@@ -2644,13 +2644,16 @@ def dashboard_init():
             cursor.execute('SELECT unlocks_reset_at FROM creators WHERE id = %s', (creator_id,))
             reset_row = cursor.fetchone() or {}
             unlocks_reset_at = reset_row.get('unlocks_reset_at') or creator.get('unlocks_reset_at')
+            from services.unlock_quota import pending_send_count
             unlock_balance = {
                 'tier': 'free',
                 'remaining': remaining,
                 'used': used,
                 'limit': free_limit(cursor, creator_id),
                 'is_unlimited': False,
-                'reset_at': unlocks_reset_at.isoformat() if unlocks_reset_at else None
+                'reset_at': unlocks_reset_at.isoformat() if unlocks_reset_at else None,
+                # Credits held by pitches written but not sent: "1 left" is not free to spend on a new brand.
+                'waiting': pending_send_count(cursor, creator_id),
             }
 
         # 3. Get unlocked brand IDs

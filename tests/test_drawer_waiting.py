@@ -55,3 +55,8 @@ def test_swap_ignores_brands_that_are_not_waiting():
         assert rp._drawer_swap(FakeConn(FakeCur()), 1, state, 99) is False
     rel.assert_not_called()
     assert state.notes == {}
+
+
+def test_nothing_waiting_means_a_plain_paywall():
+    with mock.patch("services.unlock_quota.pending_send_ids", return_value=set()):
+        assert rp._waiting_pitches(FakeConn(FakeCur()), 1, {}) is None

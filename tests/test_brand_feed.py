@@ -254,19 +254,20 @@ class BrandMatchesTests(unittest.TestCase):
         names = {1: 'Glow', 2: 'Byoma', 5: 'Calm Skin', 4: 'Pup'}
         calls = []
 
-        def fn(conn, creator_id, surface, n, exclude_ids):
-            calls.append({"surface": surface, "n": n, "exclude": list(exclude_ids)})
+        def fn(conn, creator_id, surface, n, exclude_ids, only_ids=None):
+            calls.append({"surface": surface, "n": n, "exclude": list(exclude_ids), "only": only_ids})
+            pool = only_ids if only_ids is not None else ids
             brands = [{"id": i, "brand_name": names[i], "name": names[i], "category": "skincare",
                        "description": "Barrier-first skincare for sensitive skin. Made in Seoul." if i == 1 else None,
                        "contact_email": f"x@{i}.co", "reply_reason": "Replies to creators" if i == 5 else ""}
-                      for i in ids if i not in exclude_ids][:n]
+                      for i in pool if i not in exclude_ids][:n]
             return SimpleNamespace(brands=brands, note="", starter=starter)
         return fn, calls
 
     def test_thanos_picks_and_orders_the_grid_posts_attach_per_brand(self):
         import random
         fn, calls = self._rank([5, 1, 2])
-        data = feed.matches(self.conn, 1, size=8, rng=random.Random(1), rank_fn=fn)
+        data = feed.matches(self.conn, 1, size=8, rng=random.Random(1), rank_fn=fn, hot_fn=lambda *_: {})
         self.assertEqual(calls[0]["surface"], "matches")
         self.assertEqual(calls[0]["n"], 8 * feed.POOL_FACTOR)
         # balanced: Thanos's #1 (no posts) waits for the two brands with posts, then fills
@@ -287,10 +288,23 @@ class BrandMatchesTests(unittest.TestCase):
     def test_exclude_goes_to_thanos_and_has_more_follows_the_page(self):
         import random
         fn, calls = self._rank([1, 2, 5])
-        data = feed.matches(self.conn, 1, exclude=["1", "x"], size=4, rng=random.Random(2), rank_fn=fn)
+        data = feed.matches(self.conn, 1, exclude=["1", "x"], size=4, rng=random.Random(2), rank_fn=fn, hot_fn=lambda *_: {5: "x"})
         self.assertEqual(calls[0]["exclude"], [1])
         self.assertEqual([c["brand"]["name"] for c in data["brands"]], ["Byoma", "Calm Skin"])
         self.assertFalse(data["has_more"])
+
+    def test_hot_brands_lead_the_first_page_with_their_reason(self):
+        import random
+        fn, calls = self._rank([1, 2, 5])
+        data = feed.matches(self.conn, 1, size=8, rng=random.Random(3), rank_fn=fn,
+                            hot_fn=lambda *_: {5: "Running 9 UGC-style ads since Oct 28"})
+        self.assertEqual(calls[0]["only"], [5])
+        self.assertEqual(calls[1]["exclude"], [5])
+        first = data["brands"][0]
+        self.assertEqual(first["brand"]["name"], "Calm Skin")
+        self.assertEqual(first["signals"][0], {"id": "hot", "label": "Hot: running ads now"})
+        self.assertEqual(first["why"], "Running 9 UGC-style ads since Oct 28")
+        self.assertEqual([c["brand"]["name"] for c in data["brands"]].count("Calm Skin"), 1)
 
     def test_balanced_mix_keeps_order_two_with_posts_in_three(self):
         ranked = list("abcdefgh")

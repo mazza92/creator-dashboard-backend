@@ -415,6 +415,23 @@ def next_page(conn, creator_id: int, niche: Optional[str] = None, exclude: Optio
 MATCH_POSTS = 3
 MATCHES_MAX = 24
 POOL_FACTOR = 3
+HOT_SLOTS = 2  # hot brands that lead the first page
+
+
+def _hot_brands(conn, creator_id: int) -> Dict[int, str]:
+    """{brand_id: reason}: today's hot brand first, then the creator's hotlist (Thanos order)."""
+    out: Dict[int, str] = {}
+    try:
+        from services.hot_brands import hot_brand_today, hotlist_for_creator
+        today = hot_brand_today(conn, creator_id)
+        if today:
+            out[int(today["brand_id"])] = today.get("reason") or ""
+        for r in hotlist_for_creator(conn, creator_id, limit=HOT_SLOTS * 3):
+            out.setdefault(int(r["brand_id"]), r.get("reason") or "")
+    except Exception as err:  # noqa: BLE001
+        print(f"[brand-matches] hot brands skipped for {creator_id}: {err}")
+        conn.rollback()
+    return out
 POST_SHARE = (2, 3)  # 2 cards with posts in every 3
 
 
@@ -462,7 +479,7 @@ def short_description(text: Any, limit: int = 120) -> str:
 
 
 def matches(conn, creator_id: int, niche: Optional[str] = None, exclude: Optional[List[int]] = None,
-            size: int = 12, rng: Optional[random.Random] = None, rank_fn=None) -> Dict[str, Any]:
+            size: int = 12, rng: Optional[random.Random] = None, rank_fn=None, hot_fn=None) -> Dict[str, Any]:
     """{'brands': [{brand, posts[<=3], signals[], why}], 'has_more'}. Thanos picks and orders the brands for this
     creator (surface "matches": emailable, niche ladder, starter mode, country focus, cold brands out); each card
     then gets that brand's scraped gifted/paid creator posts. `exclude` = brand ids already on screen."""
@@ -475,19 +492,27 @@ def matches(conn, creator_id: int, niche: Optional[str] = None, exclude: Optiona
     # Ask Thanos for a deeper list, then mix: about 2 of every 3 cards show real creator posts, every card is
     # still a Thanos pick, and each side keeps Thanos's order (Dec 2026: strict order left most cards without posts;
     # only 8-16% of pitchable beauty/skincare brands have recent posts).
-    ranking = rank_fn(conn, creator_id, surface="matches", n=size * POOL_FACTOR, exclude_ids=skip)
+    # Hot brands (running Meta ads now, the hotlist Thanos ranks for this creator) lead the first page.
+    hot = {} if skip else (hot_fn or _hot_brands)(conn, creator_id)
+    hot_cards: List[Dict[str, Any]] = []
+    if hot:
+        hr = rank_fn(conn, creator_id, surface="matches", n=len(hot), exclude_ids=skip, only_ids=list(hot))
+        found = {int(b["id"]): b for b in hr.brands}
+        hot_cards = [found[i] for i in hot if i in found][:HOT_SLOTS]
+    ranking = rank_fn(conn, creator_id, surface="matches", n=size * POOL_FACTOR,
+                      exclude_ids=skip + [int(b["id"]) for b in hot_cards])
     ranked = list(ranking.brands)
     targets = target_ids(cur, creator_id)
 
     by_brand: Dict[int, List[Dict[str, Any]]] = {}
-    if ranked:
-        ids = {int(b["id"]) for b in ranked}
+    if ranked or hot_cards:
+        ids = {int(b["id"]) for b in ranked + hot_cards}
         for p in rank_posts(all_posts(cur, targets, limit=2000), "", seen_map(cur, creator_id), rng):
             bid = int(p["brand"]["id"])
             if bid in ids:
                 by_brand.setdefault(bid, []).append(p)
 
-    picked = balanced_mix(ranked, lambda c: bool(by_brand.get(int(c["id"]))), size)
+    picked = hot_cards + balanced_mix(ranked, lambda c: bool(by_brand.get(int(c["id"]))), size - len(hot_cards))
     cards = []
     for c in picked:
         bid = int(c["id"])
@@ -495,7 +520,12 @@ def matches(conn, creator_id: int, niche: Optional[str] = None, exclude: Optiona
         recent = {(p.get("post") or {}).get("creator_handle") for p in posts if _age_days(p.get("created_at")) <= EVIDENCE_DAYS}
         brand = _brand_card({**c, "has_email": bool(c.get("has_email_contact") or c.get("contact_email")), "creators_30d": len(recent - {None})}, targets)
         posts = sorted(posts, key=lambda p: not p.get("stored_cover"))[:MATCH_POSTS]
-        cards.append({"brand": brand, "signals": _signals(brand, posts), "why": c.get("reply_reason") or "",
+        signals = _signals(brand, posts)
+        why = c.get("reply_reason") or ""
+        if int(c["id"]) in hot:
+            signals = ([{"id": "hot", "label": "Hot: running ads now"}] + signals)[:3]
+            why = hot[int(c["id"])] or why
+        cards.append({"brand": brand, "signals": signals, "why": why,
                       "description": short_description(c.get("description")),
                       "posts": [p["post"] for p in posts]})
     return {"brands": cards, "targets": len(targets), "has_more": len(ranked) > len(picked),
