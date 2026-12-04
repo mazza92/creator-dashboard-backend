@@ -408,3 +408,73 @@ def next_page(conn, creator_id: int, niche: Optional[str] = None, exclude: Optio
     has_more = bool(items) and remaining > 0 and len(exclude_set) + len(items) < SESSION_CAP
     return {"niche": niche, "niches": NICHES, "items": items, "targets": len(targets), "has_more": has_more,
             "unseen_left": sum(1 for p in rest if p["key"] not in seen)}
+
+
+# --- Matches home (Dec 2026): the creator's main screen is a grid of brand cards, each with up to 3 example
+# posts of creators the brand gifted or paid. Same posts and ranking as the feed, grouped by brand.
+MATCH_POSTS = 3
+MATCHES_MAX = 24
+
+
+def _signals(brand: Dict[str, Any], posts: List[Dict[str, Any]]) -> List[str]:
+    out = []
+    newest = min((_age_days(p.get("created_at")) for p in posts), default=999.0)
+    if newest <= 7:
+        out.append("Worked with a creator this week")
+    if any((p.get("post") or {}).get("signal") == "paid" for p in posts):
+        out.append("Pays for UGC")
+    if int(brand.get("creators_30d") or 0) >= 2:
+        out.append(f"{brand['creators_30d']} creators this month")
+    elif brand.get("gifting_confirmed"):
+        out.append("Gifting creators now")
+    if brand.get("has_email"):
+        out.append("Verified contact")
+    return out[:3]
+
+
+def matches(conn, creator_id: int, niche: Optional[str] = None, exclude: Optional[List[int]] = None,
+            size: int = 12, rng: Optional[random.Random] = None) -> Dict[str, Any]:
+    """{'brands': [{brand, posts[<=3], signals[]}], 'has_more'}: brands with recent creator posts first, then
+    directory brands for the niche. `exclude` = brand ids already on screen."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    rng = rng or random.Random()
+    size = max(4, min(int(size or 12), MATCHES_MAX))
+    niche = (niche or "").strip().lower()
+    if niche not in NICHE_CATEGORIES:
+        niche = creator_niche(cur, creator_id) if niche != "all" else ""
+    targets = target_ids(cur, creator_id)
+    seen = seen_map(cur, creator_id)
+    skip = {int(b) for b in (exclude or []) if str(b).isdigit()}
+
+    order: List[int] = []
+    grouped: Dict[int, Dict[str, Any]] = {}
+    for p in rank_posts(all_posts(cur, targets), niche, seen, rng):
+        bid = p["brand"]["id"]
+        if bid in skip:
+            continue
+        if bid not in grouped:
+            grouped[bid] = {"brand": p["brand"], "posts": []}
+            order.append(bid)
+        if len(grouped[bid]["posts"]) < MATCH_POSTS:
+            grouped[bid]["posts"].append(p)
+
+    cards = []
+    for bid in order[:size]:
+        g = grouped[bid]
+        g["posts"].sort(key=lambda p: not p.get("stored_cover"))
+        cards.append({"brand": g["brand"], "signals": _signals(g["brand"], g["posts"]),
+                      "posts": [p["post"] for p in g["posts"]]})
+    if len(cards) < size:
+        taken = list(skip) + [c["brand"]["id"] for c in cards]
+        try:
+            extra = directory_brands(cur, niche, taken, targets, limit=size - len(cards), creator_id=creator_id)
+        except Exception as err:  # noqa: BLE001  personal ranking down: the niche ranking still fills the grid
+            print(f"[brand-matches] personal ranking skipped for {creator_id}: {err}")
+            conn.rollback()
+            cur = conn.cursor(cursor_factory=RealDictCursor)
+            extra = directory_brands(cur, niche, taken, targets, limit=size - len(cards))
+        for b in extra:
+            cards.append({"brand": b["brand"], "signals": _signals(b["brand"], []), "posts": [],
+                          "why": b["brand"].get("reply_reason")})
+    more = len(order) > size or len(cards) >= size
+    return {"niche": niche, "brands": cards[:size], "targets": len(targets), "has_more": more}

@@ -240,3 +240,40 @@ class PitchTargetsTurnTests(unittest.TestCase):
         self.assertEqual([b["id"] for b in st.brands], [1, 2, 3, 4, 5])
         self.assertEqual(chips[0]["label"], "Pitch my 5 saved brands · $19/mo")
         self.assertEqual(chips[0]["action"], "unlock_pro")
+
+
+class BrandMatchesTests(unittest.TestCase):
+    """Creator home grid: one card per brand with up to 3 example posts, then directory brands."""
+    setUpClass = classmethod(BrandFeedTests.setUpClass.__func__)
+    tearDownClass = classmethod(BrandFeedTests.tearDownClass.__func__)
+    setUp = BrandFeedTests.setUp
+    tearDown = BrandFeedTests.tearDown
+
+    def test_posts_grouped_per_brand_with_signals(self):
+        import random
+        data = feed.matches(self.conn, 1, "skincare", size=8, rng=random.Random(1))
+        names = [c["brand"]["name"] for c in data["brands"]]
+        self.assertEqual(names.count("Glow"), 1)
+        self.assertNotIn("Drafty", names)
+        glow = next(c for c in data["brands"] if c["brand"]["name"] == "Glow")
+        self.assertEqual(len(glow["posts"]), 2)
+        self.assertIn("2 creators this month", glow["signals"])
+        self.assertIn("Worked with a creator this week", glow["signals"])
+        byoma = next(c for c in data["brands"] if c["brand"]["name"] == "Byoma")
+        self.assertIn("Pays for UGC", byoma["signals"])
+
+    def test_exclude_skips_brands_on_screen_and_directory_fills(self):
+        import random
+        from unittest import mock
+        calm = {"type": "brand", "key": "brand-5", "brand": {"id": 5, "name": "Calm Skin", "has_email": True,
+                                                             "reply_reason": "Replies to creators"}}
+        with mock.patch.object(feed, "directory_brands", return_value=[calm]) as dirb:
+            data = feed.matches(self.conn, 1, "skincare", exclude=["1"], size=6, rng=random.Random(2))
+        self.assertEqual(dirb.call_args.kwargs["creator_id"], 1)
+        names = [c["brand"]["name"] for c in data["brands"]]
+        self.assertNotIn("Glow", names)
+        self.assertIn("Calm Skin", names)
+        calm = next(c for c in data["brands"] if c["brand"]["name"] == "Calm Skin")
+        self.assertEqual(calm["posts"], [])
+        self.assertEqual(calm["why"], "Replies to creators")
+        self.assertEqual(calm["signals"], ["Verified contact"])
