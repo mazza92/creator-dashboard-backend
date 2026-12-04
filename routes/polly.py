@@ -3062,6 +3062,15 @@ def _log_send_on_open(conn, creator_id, brand_id, brand_name=None):
     return True
 
 
+def _pitch_style(pitch, notes):
+    """The tone and opening this pitch was written with, plus the choices the drawer offers."""
+    from services.pitch_writer import profile_from_notes, style_options
+    meta = (pitch or {}).get("pitch_meta") or {}
+    prof = profile_from_notes(notes)
+    return {**style_options(), "tone": meta.get("tone") or prof["tone"],
+            "angle": meta.get("structure") or prof.get("structure") or "idea_first"}
+
+
 @polly_bp.route("/pitch/draft", methods=["POST"])
 def pitch_draft():
     """Brands directory, last step: Polly writes the pitch right there instead of sending the creator to chat.
@@ -3094,6 +3103,10 @@ def pitch_draft():
         args = {"brand_id": brand_id, "sample_posts": body.get("sample_posts") or []}
         if body.get("confirm_cold"):
             args["confirm_cold"] = True
+        # Pitch drawer "Make it yours": a tone / opening for this pitch only (same writer as Autopilot).
+        for key in ("tone", "angle"):
+            if isinstance(body.get(key), str) and body[key]:
+                args[key] = body[key]
         result = run_tool(state, "draft_pitch", args)
         save_thread(conn, creator_id, thread.get("messages") or [], thread.get("suggested_brands") or [],
                     notes=state.notes)
@@ -3118,6 +3131,7 @@ def pitch_draft():
             "message": state.final_say or "",
             "gmail_connected": gmail,
             "balance": state.balance,
+            "style": _pitch_style(pitch, notes),
             # Being verified and the one preview pitch is used: the app shows the lock, not "try again".
             "verification_locked": result.get("status") == "preview_used",
         }))

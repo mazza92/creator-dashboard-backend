@@ -567,8 +567,9 @@ def draft_pitch(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
     picked_posts = clean_sample_posts(args.get("sample_posts")) if args.get("sample_posts") else []
     if not followup and brand_id:
         # Same short, send-ready writer as Autopilot, in the creator's saved voice.
-        from services.pitch_writer import finalize_for
-        pitch = finalize_for(state.db(), state.creator_id, brand_id, pitch, state.notes,
+        from services.pitch_writer import finalize_for, notes_with_style
+        style_notes = notes_with_style(state.notes, tone=args.get("tone"), angle=args.get("angle"))
+        pitch = finalize_for(state.db(), state.creator_id, brand_id, pitch, style_notes,
                              first_name=state.first or "", posts=picked_posts) or pitch
     v2 = (pitch.get("pitch_meta") or {}).get("writer") == "v2"
     if not followup and picked_posts and not v2:
