@@ -1204,6 +1204,23 @@ def brand_feed():
         conn.close()
 
 
+def _unsent_pitches(conn, creator_id):
+    """Brands with a pitch written but not sent (it holds a free credit): the home shows them first."""
+    try:
+        from services.unlock_quota import pending_send_ids
+        cur = conn.cursor()
+        ids = sorted(pending_send_ids(cur, creator_id))
+        if not ids:
+            return []
+        cur.execute("SELECT id, brand_name, logo_url FROM pr_brands WHERE id = ANY(%s)", (ids,))
+        rows = {int(r[0]): r for r in cur.fetchall()}
+        return [{"id": i, "name": rows[i][1], "logo_url": rows[i][2]} for i in ids if i in rows]
+    except Exception as err:  # noqa: BLE001
+        print(f"[brand-matches] unsent pitches skipped creator={creator_id}: {err}")
+        conn.rollback()
+        return []
+
+
 @brand_apply_bp.route("/matches", methods=["GET"])
 def brand_matches():
     """Creator home: brand cards, each with up to 3 example posts of creators the brand gifted or paid."""
@@ -1218,7 +1235,9 @@ def brand_matches():
         size = 12
     conn = get_db_connection()
     try:
-        return jsonify({"success": True, **matches(conn, creator_id, request.args.get("niche"), exclude, size=size)})
+        data = matches(conn, creator_id, request.args.get("niche"), exclude, size=size)
+        data["waiting"] = _unsent_pitches(conn, creator_id)
+        return jsonify({"success": True, **data})
     except Exception as err:
         conn.rollback()
         print(f"[brand-matches] failed creator={creator_id}: {err}")

@@ -3123,11 +3123,13 @@ def _waiting_pitches(conn, creator_id, notes):
             names = {int(r[0] if not isinstance(r, dict) else r["id"]): (r[1] if not isinstance(r, dict) else r["brand_name"])
                      for r in cur.fetchall()}
             brands = [{"id": i, "name": names.get(i) or "a brand"} for i in ids]
+        if not brands:
+            return None  # a plain paywall: nothing written and waiting
         return {"brands": brands, "can_swap": not free_swap_used(notes)}
     except Exception as err:  # noqa: BLE001
         print(f"[Polly] waiting pitches skipped creator={creator_id}: {err}")
         conn.rollback()
-        return {"brands": [], "can_swap": False}
+        return None
 
 
 def _pitch_style(pitch, notes):
@@ -3204,7 +3206,7 @@ def pitch_draft():
             "swapped": swapped,
             # Free creator whose pitches are all written and unsent: which brands, and whether one swap is left.
             "waiting": _waiting_pitches(conn, creator_id, state.notes)
-            if str(result.get("status") or "").startswith("pitches_waiting") else None,
+            if str(result.get("status") or "").startswith("pitches_waiting") or state.paywall else None,
             # Being verified and the one preview pitch is used: the app shows the lock, not "try again".
             "verification_locked": result.get("status") == "preview_used",
         }))
