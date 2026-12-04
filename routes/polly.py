@@ -3087,6 +3087,32 @@ def _log_send_on_open(conn, creator_id, brand_id, brand_name=None):
     return True
 
 
+def _brand_held(conn, creator_id, brand_id):
+    """True when the brand already has this creator's credit (written or sent) before this draft."""
+    from services.unlock_quota import brand_already_delivered, pending_send_ids
+    try:
+        cur = conn.cursor()
+        return int(brand_id) in pending_send_ids(cur, creator_id) or bool(brand_already_delivered(cur, creator_id, brand_id))
+    except Exception as err:  # noqa: BLE001
+        print(f"[Polly] preview hold check failed creator={creator_id}: {err}")
+        conn.rollback()
+        return True  # unsure: never release a credit the creator may have used
+
+
+def _release_preview(conn, creator_id, brand_id, state):
+    from services.unlock_quota import release_unsent
+    try:
+        if release_unsent(conn.cursor(), creator_id, int(brand_id)):
+            conn.commit()
+            pending = (state.notes or {}).get("pending_pitch") or {}
+            if str(pending.get("brand_id") or pending.get("id") or "") == str(brand_id):
+                state.notes.pop("pending_pitch", None)
+            state.balance = _unlock_balance(creator_id, conn=conn)
+    except Exception as err:  # noqa: BLE001
+        print(f"[Polly] preview release skipped creator={creator_id}: {err}")
+        conn.rollback()
+
+
 def _drawer_swap(conn, creator_id, state, swap_out):
     """Pitch drawer: free creator swaps one written-but-unsent pitch for this brand (once a month, like chat)."""
     from services.polly_tools import free_swap_used, record_free_swap
@@ -3178,7 +3204,13 @@ def pitch_draft():
             if isinstance(body.get(key), str) and body[key]:
                 args[key] = body[key]
         swapped = _drawer_swap(conn, creator_id, state, body.get("swap_out"))
+        # Welcome tour: a preview only. A credit this draft took is given back right away, so the creator keeps all
+        # their free pitches for brands they choose (Dec 2026: the welcome's preview held one as "written, not sent").
+        preview = bool(body.get("preview"))
+        held_before = _brand_held(conn, creator_id, brand_id) if preview else True
         result = run_tool(state, "draft_pitch", args)
+        if preview and not held_before and result.get("status") == "drafted":
+            _release_preview(conn, creator_id, brand_id, state)
         save_thread(conn, creator_id, thread.get("messages") or [], thread.get("suggested_brands") or [],
                     notes=state.notes)
         gmail = False
