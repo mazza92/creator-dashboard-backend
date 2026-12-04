@@ -908,7 +908,7 @@ def portfolio_view_alert(brand_name: str, brand_id: Optional[int] = None,
             "chips": [
                 {
                     "id": "checkin_replied",
-                    "label": f"I heard back from {name}",
+                    "label": f"Got a reply from {name}?",
                     "action": "task_act",
                     "brand_id": brand_id,
                     "brand_name": name,
@@ -2042,6 +2042,10 @@ def apply_task_chip(
 
     from services.polly_pain import reply_kind_chips
 
+    if chip_id == "checkin_mistake":
+        # Dec 2026: ~1 in 8 "I heard back" taps were accidental. Nothing is logged until they say what the brand said.
+        return {"ok": True, "route": "chat", "say": f"No problem, nothing was logged for **{name}**.",
+                "brand_id": brand_id, "brand_name": name}
     if chip_id == "checkin_replied":
         return {
             "ok": True,
@@ -2491,3 +2495,43 @@ def _tracker_deal(conn, creator_id: int, brand_id, name: str, action: str, reaso
             conn.rollback()
         except Exception:
             pass
+
+
+
+_UNDO_EVENTS = ("brand_replied_interested", "brand_replied_question", "brand_replied_rejected", "paid_ask_drafted")
+
+
+def reported_reply(conn, creator_id: int, brand_id: Any) -> Optional[Dict[str, Any]]:
+    """The reply event the creator reported for this brand (kind and date), or None. Read-only."""
+    if not brand_id:
+        return None
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute("""SELECT event_type, occurred_at FROM polly_timeline_events
+                   WHERE creator_id = %s AND brand_id = %s AND event_type LIKE 'brand_replied%%'
+                   ORDER BY occurred_at DESC LIMIT 1""", (creator_id, int(brand_id)))
+    row = cur.fetchone()
+    if not row:
+        return None
+    return {"kind": row["event_type"].replace("brand_replied_", ""), "logged_on": row["occurred_at"].date().isoformat()}
+
+
+def undo_reported_reply(conn, creator_id: int, brand_id: Any) -> Dict[str, Any]:
+    """Remove a reply the creator logged by mistake: its timeline events (and the paid ask drafted from it), and the
+    Tracker card goes back to 'pitched'. Replies are only ever creator-reported (Polly can't read the inbox)."""
+    if not brand_id:
+        return {"removed": 0}
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute("""DELETE FROM polly_timeline_events
+                   WHERE creator_id = %s AND brand_id = %s AND event_type = ANY(%s)
+                   RETURNING occurred_at""", (creator_id, int(brand_id), list(_UNDO_EVENTS)))
+    rows = cur.fetchall()
+    try:
+        cur.execute("""UPDATE creator_deals SET stage = 'pitched', offered_at = NULL, updated_at = NOW()
+                       WHERE creator_id = %s AND brand_id = %s AND stage IN ('replied', 'offered', 'negotiating')""",
+                    (creator_id, int(brand_id)))
+    except Exception:  # noqa: BLE001 -- no Tracker table yet
+        conn.rollback()
+        return {"removed": 0}
+    conn.commit()
+    first = min((r["occurred_at"] for r in rows), default=None)
+    return {"removed": len(rows), "logged_on": first.date().isoformat() if first else None}

@@ -26,7 +26,7 @@ class OutgoingEmail(unittest.TestCase):
 
 class VagueHeardBack(unittest.TestCase):
     def test_heard_back_is_vague(self):
-        for text in ("I heard back from ZEAL PET", "I heard back", "I got back from Rhode!"):
+        for text in ("I heard back from ZEAL PET", "I heard back", "I got back from Rhode!", "Got a reply from ZEAL PET?"):
             self.assertTrue(pt.vague_reply_text(text), text)
         self.assertFalse(pt.vague_reply_text("I heard back from ZEAL PET, they want my address"))
 

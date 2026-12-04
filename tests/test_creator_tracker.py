@@ -491,7 +491,7 @@ class ReplyChips(unittest.TestCase):
     def test_brand_replied_offers_gifted_and_paid(self):
         from services.polly_pain import reply_kind_chips
         ids = [c["id"] for c in reply_kind_chips({"id": 4, "name": "Halo"}, task_id=9)]
-        self.assertEqual(ids, ["checkin_gifted", "checkin_paid", "checkin_question", "checkin_passed"])
+        self.assertEqual(ids, ["checkin_gifted", "checkin_paid", "checkin_question", "checkin_passed", "checkin_mistake"])
 
     def test_one_tap_links_accept_new_chips(self):
         from services.checkin_links import CHECKIN_BUTTONS, ONE_TAP_NEXT
