@@ -242,17 +242,20 @@ def _hunter_ok(conn) -> bool:
 
 
 def _radar_drafts(conn, limit: int) -> List[Dict[str, Any]]:
-    """TikTok Radar drafts with no contact yet, the brands most creators were gifted by first."""
+    """TikTok Radar drafts with no contact yet, the brands most creators were gifted by first. The draft columns are
+    read in a subquery: discovered_brands has the same column names (Dec 4 2026: "id is ambiguous" stopped the run)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute(f"""SELECT {_DRAFT_COLS}, db.id AS discovered_id
-                    FROM pr_brands b
-                    JOIN discovered_brands db ON db.brand_id = b.id
+    cur.execute(f"""SELECT x.*, db.id AS discovered_id
+                    FROM (SELECT {_DRAFT_COLS}
+                          FROM pr_brands b
+                          WHERE b.source = %s AND b.status = 'draft' AND NULLIF(TRIM(b.contact_email), '') IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM brand_eligibility e
+                                            WHERE e.brand_id = b.id AND e.level = 'hidden')) x
+                    JOIN discovered_brands db ON db.brand_id = x.id
                     LEFT JOIN (SELECT discovered_brand_id, COUNT(DISTINCT tiktok_id) AS n FROM brand_signals
                                GROUP BY 1) s ON s.discovered_brand_id = db.id
-                    WHERE b.source = %s AND b.status = 'draft' AND NULLIF(TRIM(b.contact_email), '') IS NULL
-                      AND NOT EXISTS (SELECT 1 FROM brand_eligibility e WHERE e.brand_id = b.id AND e.level = 'hidden')
-                      AND (db.contact_checked_at IS NULL OR db.contact_checked_at < NOW() - INTERVAL '30 days')
-                    ORDER BY COALESCE(s.n, 0) DESC, b.id DESC LIMIT %s""", (RADAR, limit))
+                    WHERE db.contact_checked_at IS NULL OR db.contact_checked_at < NOW() - INTERVAL '30 days'
+                    ORDER BY COALESCE(s.n, 0) DESC, x.id DESC LIMIT %s""", (RADAR, limit))
     return [dict(r) for r in cur.fetchall()]
 
 
@@ -362,7 +365,12 @@ def _run(conn, *, limit: int, profiles: int, budget: float, clock: Callable[[], 
 
     # TikTok Radar: find and verify a contact, so the brands creators are gifted by can publish (Dec 2026).
     if mode_by_source.get(RADAR) == LIVE:
-        _radar_contacts(conn, out, RADAR_CONTACTS_PER_RUN, lambda: clock() - start > budget)
+        try:
+            _radar_contacts(conn, out, RADAR_CONTACTS_PER_RUN, lambda: clock() - start > budget)
+        except Exception as err:  # noqa: BLE001 -- never stop curated/other sources from being judged
+            print(f"[autopublish] radar contacts failed: {err}")
+            conn.rollback()
+            out["radar_error"] = f"{type(err).__name__}: {err}"[:200]
 
     # Every other source, judged by Atlas (live or shadow per source).
     for brand in _other_drafts(conn, others, mode_by_source):
