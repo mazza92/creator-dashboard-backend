@@ -1690,6 +1690,31 @@ def bootstrap():
             conn.close()
 
 
+@polly_bp.route("/first-run", methods=["GET"])
+def first_run_get():
+    """The matches home asks this (not the whole bootstrap): {first_run: payload | null}. Same welcome data and
+    start_choice arm Polly's bootstrap returns; the home shows the welcome flow while it's set."""
+    creator_id, conn, creator = _creator_auth()
+    if not creator_id:
+        return jsonify({"success": False, "error": "Not authenticated"}), 401
+    try:
+        from services.creator_tracker import first_run_payload, in_first_run, planned_rows
+        notes = load_thread(conn, creator_id).get("notes") or {}
+        payload = None
+        if in_first_run(conn, creator_id, notes):
+            if not planned_rows(conn, creator_id):
+                from routes.creator_tracker import _plan
+                _plan(conn, creator_id, creator)
+            payload = first_run_payload(conn, creator_id)
+        return jsonify(json_safe({"success": True, "first_run": payload}))
+    except Exception as err:
+        conn.rollback()
+        print(f"[Polly] first-run get failed creator={creator_id}: {err}")
+        return jsonify({"success": True, "first_run": None})
+    finally:
+        conn.close()
+
+
 @polly_bp.route("/first-run", methods=["POST"])
 def first_run_done():
     """The creator picked how to start ('gmail': Polly sends, 'manual': they pitch themselves, 'dismiss')."""
@@ -3062,6 +3087,15 @@ def _log_send_on_open(conn, creator_id, brand_id, brand_name=None):
     return True
 
 
+def _pitch_style(pitch, notes):
+    """The tone and opening this pitch was written with, plus the choices the drawer offers."""
+    from services.pitch_writer import profile_from_notes, style_options
+    meta = (pitch or {}).get("pitch_meta") or {}
+    prof = profile_from_notes(notes)
+    return {**style_options(), "tone": meta.get("tone") or prof["tone"],
+            "angle": meta.get("structure") or prof.get("structure") or "idea_first"}
+
+
 @polly_bp.route("/pitch/draft", methods=["POST"])
 def pitch_draft():
     """Brands directory, last step: Polly writes the pitch right there instead of sending the creator to chat.
@@ -3094,6 +3128,10 @@ def pitch_draft():
         args = {"brand_id": brand_id, "sample_posts": body.get("sample_posts") or []}
         if body.get("confirm_cold"):
             args["confirm_cold"] = True
+        # Pitch drawer "Make it yours": a tone / opening for this pitch only (same writer as Autopilot).
+        for key in ("tone", "angle"):
+            if isinstance(body.get(key), str) and body[key]:
+                args[key] = body[key]
         result = run_tool(state, "draft_pitch", args)
         save_thread(conn, creator_id, thread.get("messages") or [], thread.get("suggested_brands") or [],
                     notes=state.notes)
@@ -3118,6 +3156,7 @@ def pitch_draft():
             "message": state.final_say or "",
             "gmail_connected": gmail,
             "balance": state.balance,
+            "style": _pitch_style(pitch, notes),
             # Being verified and the one preview pitch is used: the app shows the lock, not "try again".
             "verification_locked": result.get("status") == "preview_used",
         }))

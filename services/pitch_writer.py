@@ -113,6 +113,35 @@ MIN_PROOF_VIEWS = 1000  # below this, view counts read as a weakness: say nothin
 # Profile
 # ---------------------------------------------------------------------------
 
+# The pitch drawer's "Make it yours" choices: same tones and openings as the Autopilot writer.
+ANGLES: Dict[str, Dict[str, str]] = {
+    "idea_first": {"label": "Lead with my idea", "emoji": "💡"},
+    "fan_first": {"label": "Why it fits me", "emoji": "💛"},
+    "results_first": {"label": "Lead with results", "emoji": "📈"},
+}
+
+
+def style_options() -> Dict[str, Any]:
+    return {"tones": [{"id": k, "label": v["label"], "emoji": v["emoji"]} for k, v in TONES.items()],
+            "angles": [{"id": k, **v} for k, v in ANGLES.items()]}
+
+
+def notes_with_style(notes: Optional[Dict[str, Any]], tone: Any = None, angle: Any = None) -> Dict[str, Any]:
+    """A copy of the creator's notes with this one pitch's tone / opening swapped in (nothing is saved). A tone
+    picked here overrides a learned voice for this pitch only."""
+    if tone not in TONES and angle not in STRUCTURES:
+        return notes or {}
+    out = dict(notes or {})
+    prof = dict(out.get("pitch_profile") or {})
+    if tone in TONES:
+        prof["tone"] = tone
+        prof["voice"] = "preset"
+    if angle in STRUCTURES:
+        prof["structure"] = angle
+    out["pitch_profile"] = prof
+    return out
+
+
 def profile_from_notes(notes: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The creator's pitch profile (set in the Pro setup), with defaults."""
     raw = dict((notes or {}).get("pitch_profile") or {})

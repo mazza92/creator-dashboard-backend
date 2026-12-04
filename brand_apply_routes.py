@@ -1204,6 +1204,30 @@ def brand_feed():
         conn.close()
 
 
+@brand_apply_bp.route("/matches", methods=["GET"])
+def brand_matches():
+    """Creator home: brand cards, each with up to 3 example posts of creators the brand gifted or paid."""
+    creator_id = get_creator_id_from_session()
+    if not creator_id:
+        return jsonify({"success": False, "error": "Not authenticated"}), 401
+    from services.brand_feed import matches
+    exclude = [b for b in (request.args.get("exclude") or "").split(",") if b.strip().isdigit()][:240]
+    try:
+        size = int(request.args.get("size") or 12)
+    except ValueError:
+        size = 12
+    conn = get_db_connection()
+    try:
+        return jsonify({"success": True, **matches(conn, creator_id, request.args.get("niche"), exclude, size=size)})
+    except Exception as err:
+        conn.rollback()
+        print(f"[brand-matches] failed creator={creator_id}: {err}")
+        traceback.print_exc()
+        return jsonify({"success": False, "error": "Matches did not load"}), 500
+    finally:
+        conn.close()
+
+
 @brand_apply_bp.route("/feed/seen", methods=["POST"])
 def brand_feed_seen():
     """Cards the creator actually viewed in the For you feed, so the next visit leads with what's new to them."""

@@ -408,3 +408,95 @@ def next_page(conn, creator_id: int, niche: Optional[str] = None, exclude: Optio
     has_more = bool(items) and remaining > 0 and len(exclude_set) + len(items) < SESSION_CAP
     return {"niche": niche, "niches": NICHES, "items": items, "targets": len(targets), "has_more": has_more,
             "unseen_left": sum(1 for p in rest if p["key"] not in seen)}
+
+
+# --- Matches home (Dec 2026): the creator's main screen is a grid of brand cards, each with up to 3 example
+# posts of creators the brand gifted or paid. Same posts and ranking as the feed, grouped by brand.
+MATCH_POSTS = 3
+MATCHES_MAX = 24
+POOL_FACTOR = 3
+POST_SHARE = (2, 3)  # 2 cards with posts in every 3
+
+
+def balanced_mix(ranked: List[Any], has_posts, size: int) -> List[Any]:
+    """Up to `size` items: brands with posts and without interleaved 2:1, each list in its own (Thanos) order;
+    when one side runs out the other fills the page."""
+    rich = [c for c in ranked if has_posts(c)]
+    plain = [c for c in ranked if not has_posts(c)]
+    out: List[Any] = []
+    want, every = POST_SHARE
+    while len(out) < size and (rich or plain):
+        slot = len(out) % every
+        take = rich if (slot < want and rich) or not plain else plain
+        out.append(take.pop(0))
+    return out
+
+
+def _signals(brand: Dict[str, Any], posts: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """Badges for a card, each with an id the app styles: active / paid / creators / gifting. The verified
+    contact is not a badge (every card is emailable); the app shows it next to the category."""
+    out = []
+    newest = min((_age_days(p.get("created_at")) for p in posts), default=999.0)
+    if newest <= 7:
+        out.append({"id": "active", "label": "Active this week"})
+    if any((p.get("post") or {}).get("signal") == "paid" for p in posts):
+        out.append({"id": "paid", "label": "Pays for UGC"})
+    n = int(brand.get("creators_30d") or 0)
+    if n >= 2:
+        out.append({"id": "creators", "label": f"{n} creators this month"})
+    elif brand.get("gifting_confirmed"):
+        out.append({"id": "gifting", "label": "Gifting now"})
+    return out[:3]
+
+
+def short_description(text: Any, limit: int = 120) -> str:
+    """First sentence of the brand description, cut on a word under `limit` characters."""
+    s = " ".join(str(text or "").split())
+    if not s:
+        return ""
+    first = s.split(". ")[0].rstrip(".")
+    if len(first) <= limit:
+        return first + "."
+    cut = first[:limit].rsplit(" ", 1)[0].rstrip(",;:-")
+    return cut + "…"
+
+
+def matches(conn, creator_id: int, niche: Optional[str] = None, exclude: Optional[List[int]] = None,
+            size: int = 12, rng: Optional[random.Random] = None, rank_fn=None) -> Dict[str, Any]:
+    """{'brands': [{brand, posts[<=3], signals[], why}], 'has_more'}. Thanos picks and orders the brands for this
+    creator (surface "matches": emailable, niche ladder, starter mode, country focus, cold brands out); each card
+    then gets that brand's scraped gifted/paid creator posts. `exclude` = brand ids already on screen."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    rng = rng or random.Random()
+    size = max(4, min(int(size or 12), MATCHES_MAX))
+    skip = [int(b) for b in (exclude or []) if str(b).isdigit()]
+    if rank_fn is None:
+        from services.thanos import rank as rank_fn
+    # Ask Thanos for a deeper list, then mix: about 2 of every 3 cards show real creator posts, every card is
+    # still a Thanos pick, and each side keeps Thanos's order (Dec 2026: strict order left most cards without posts;
+    # only 8-16% of pitchable beauty/skincare brands have recent posts).
+    ranking = rank_fn(conn, creator_id, surface="matches", n=size * POOL_FACTOR, exclude_ids=skip)
+    ranked = list(ranking.brands)
+    targets = target_ids(cur, creator_id)
+
+    by_brand: Dict[int, List[Dict[str, Any]]] = {}
+    if ranked:
+        ids = {int(b["id"]) for b in ranked}
+        for p in rank_posts(all_posts(cur, targets, limit=2000), "", seen_map(cur, creator_id), rng):
+            bid = int(p["brand"]["id"])
+            if bid in ids:
+                by_brand.setdefault(bid, []).append(p)
+
+    picked = balanced_mix(ranked, lambda c: bool(by_brand.get(int(c["id"]))), size)
+    cards = []
+    for c in picked:
+        bid = int(c["id"])
+        posts = by_brand.get(bid, [])
+        recent = {(p.get("post") or {}).get("creator_handle") for p in posts if _age_days(p.get("created_at")) <= EVIDENCE_DAYS}
+        brand = _brand_card({**c, "has_email": bool(c.get("has_email_contact") or c.get("contact_email")), "creators_30d": len(recent - {None})}, targets)
+        posts = sorted(posts, key=lambda p: not p.get("stored_cover"))[:MATCH_POSTS]
+        cards.append({"brand": brand, "signals": _signals(brand, posts), "why": c.get("reply_reason") or "",
+                      "description": short_description(c.get("description")),
+                      "posts": [p["post"] for p in posts]})
+    return {"brands": cards, "targets": len(targets), "has_more": len(ranked) > len(picked),
+            "note": getattr(ranking, "note", ""), "starter": bool(getattr(ranking, "starter", False))}

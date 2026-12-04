@@ -240,3 +240,69 @@ class PitchTargetsTurnTests(unittest.TestCase):
         self.assertEqual([b["id"] for b in st.brands], [1, 2, 3, 4, 5])
         self.assertEqual(chips[0]["label"], "Pitch my 5 saved brands · $19/mo")
         self.assertEqual(chips[0]["action"], "unlock_pro")
+
+
+class BrandMatchesTests(unittest.TestCase):
+    """Creator home grid: one card per brand with up to 3 example posts, then directory brands."""
+    setUpClass = classmethod(BrandFeedTests.setUpClass.__func__)
+    tearDownClass = classmethod(BrandFeedTests.tearDownClass.__func__)
+    setUp = BrandFeedTests.setUp
+    tearDown = BrandFeedTests.tearDown
+
+    def _rank(self, ids, starter=False):
+        from types import SimpleNamespace
+        names = {1: 'Glow', 2: 'Byoma', 5: 'Calm Skin', 4: 'Pup'}
+        calls = []
+
+        def fn(conn, creator_id, surface, n, exclude_ids):
+            calls.append({"surface": surface, "n": n, "exclude": list(exclude_ids)})
+            brands = [{"id": i, "brand_name": names[i], "name": names[i], "category": "skincare",
+                       "description": "Barrier-first skincare for sensitive skin. Made in Seoul." if i == 1 else None,
+                       "contact_email": f"x@{i}.co", "reply_reason": "Replies to creators" if i == 5 else ""}
+                      for i in ids if i not in exclude_ids][:n]
+            return SimpleNamespace(brands=brands, note="", starter=starter)
+        return fn, calls
+
+    def test_thanos_picks_and_orders_the_grid_posts_attach_per_brand(self):
+        import random
+        fn, calls = self._rank([5, 1, 2])
+        data = feed.matches(self.conn, 1, size=8, rng=random.Random(1), rank_fn=fn)
+        self.assertEqual(calls[0]["surface"], "matches")
+        self.assertEqual(calls[0]["n"], 8 * feed.POOL_FACTOR)
+        # balanced: Thanos's #1 (no posts) waits for the two brands with posts, then fills
+        self.assertEqual([c["brand"]["name"] for c in data["brands"]], ["Glow", "Byoma", "Calm Skin"])
+        glow, byoma, calm = data["brands"]
+        self.assertEqual(calm["posts"], [])
+        self.assertEqual(calm["why"], "Replies to creators")
+        self.assertEqual(calm["signals"], [])
+        self.assertTrue(calm["brand"]["has_email"])
+        self.assertEqual({p["creator_handle"] for p in glow["posts"]}, {"maya", "ana"})
+        self.assertEqual([s["id"] for s in glow["signals"]], ["active", "creators"])
+        self.assertEqual(glow["signals"][1]["label"], "2 creators this month")
+        self.assertEqual(glow["description"], "Barrier-first skincare for sensitive skin.")
+        self.assertEqual(calm["description"], "")
+        self.assertIn("paid", [s["id"] for s in byoma["signals"]])
+        self.assertNotIn("Pup", [c["brand"]["name"] for c in data["brands"]])  # posts never add brands Thanos left out
+
+    def test_exclude_goes_to_thanos_and_has_more_follows_the_page(self):
+        import random
+        fn, calls = self._rank([1, 2, 5])
+        data = feed.matches(self.conn, 1, exclude=["1", "x"], size=4, rng=random.Random(2), rank_fn=fn)
+        self.assertEqual(calls[0]["exclude"], [1])
+        self.assertEqual([c["brand"]["name"] for c in data["brands"]], ["Byoma", "Calm Skin"])
+        self.assertFalse(data["has_more"])
+
+    def test_balanced_mix_keeps_order_two_with_posts_in_three(self):
+        ranked = list("abcdefgh")
+        rich = set("aceg")
+        out = feed.balanced_mix(ranked, lambda c: c in rich, 6)
+        self.assertEqual(out, ["a", "c", "b", "e", "g", "d"])
+        self.assertEqual(feed.balanced_mix(list("bd"), lambda c: c in rich, 4), ["b", "d"])
+
+
+def test_short_description_keeps_the_first_sentence_and_cuts_on_a_word():
+    assert feed.short_description("Clean makeup. Made in LA.") == "Clean makeup."
+    long = "Sculpting activewear designed in Perth for training, travel and everyday wear with recycled fabrics everywhere"
+    out = feed.short_description(long, limit=60)
+    assert out.endswith("…") and len(out) <= 61 and not out[:-1].endswith(" ")
+    assert feed.short_description(None) == ""
