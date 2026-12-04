@@ -1690,6 +1690,31 @@ def bootstrap():
             conn.close()
 
 
+@polly_bp.route("/first-run", methods=["GET"])
+def first_run_get():
+    """The matches home asks this (not the whole bootstrap): {first_run: payload | null}. Same welcome data and
+    start_choice arm Polly's bootstrap returns; the home shows the welcome flow while it's set."""
+    creator_id, conn, creator = _creator_auth()
+    if not creator_id:
+        return jsonify({"success": False, "error": "Not authenticated"}), 401
+    try:
+        from services.creator_tracker import first_run_payload, in_first_run, planned_rows
+        notes = load_thread(conn, creator_id).get("notes") or {}
+        payload = None
+        if in_first_run(conn, creator_id, notes):
+            if not planned_rows(conn, creator_id):
+                from routes.creator_tracker import _plan
+                _plan(conn, creator_id, creator)
+            payload = first_run_payload(conn, creator_id)
+        return jsonify(json_safe({"success": True, "first_run": payload}))
+    except Exception as err:
+        conn.rollback()
+        print(f"[Polly] first-run get failed creator={creator_id}: {err}")
+        return jsonify({"success": True, "first_run": None})
+    finally:
+        conn.close()
+
+
 @polly_bp.route("/first-run", methods=["POST"])
 def first_run_done():
     """The creator picked how to start ('gmail': Polly sends, 'manual': they pitch themselves, 'dismiss')."""

@@ -414,6 +414,22 @@ def next_page(conn, creator_id: int, niche: Optional[str] = None, exclude: Optio
 # posts of creators the brand gifted or paid. Same posts and ranking as the feed, grouped by brand.
 MATCH_POSTS = 3
 MATCHES_MAX = 24
+POOL_FACTOR = 3
+POST_SHARE = (2, 3)  # 2 cards with posts in every 3
+
+
+def balanced_mix(ranked: List[Any], has_posts, size: int) -> List[Any]:
+    """Up to `size` items: brands with posts and without interleaved 2:1, each list in its own (Thanos) order;
+    when one side runs out the other fills the page."""
+    rich = [c for c in ranked if has_posts(c)]
+    plain = [c for c in ranked if not has_posts(c)]
+    out: List[Any] = []
+    want, every = POST_SHARE
+    while len(out) < size and (rich or plain):
+        slot = len(out) % every
+        take = rich if (slot < want and rich) or not plain else plain
+        out.append(take.pop(0))
+    return out
 
 
 def _signals(brand: Dict[str, Any], posts: List[Dict[str, Any]]) -> List[Dict[str, str]]:
@@ -456,18 +472,22 @@ def matches(conn, creator_id: int, niche: Optional[str] = None, exclude: Optiona
     skip = [int(b) for b in (exclude or []) if str(b).isdigit()]
     if rank_fn is None:
         from services.thanos import rank as rank_fn
-    ranking = rank_fn(conn, creator_id, surface="matches", n=size, exclude_ids=skip)
-    picked = list(ranking.brands)[:size]
+    # Ask Thanos for a deeper list, then mix: about 2 of every 3 cards show real creator posts, every card is
+    # still a Thanos pick, and each side keeps Thanos's order (Dec 2026: strict order left most cards without posts;
+    # only 8-16% of pitchable beauty/skincare brands have recent posts).
+    ranking = rank_fn(conn, creator_id, surface="matches", n=size * POOL_FACTOR, exclude_ids=skip)
+    ranked = list(ranking.brands)
     targets = target_ids(cur, creator_id)
 
     by_brand: Dict[int, List[Dict[str, Any]]] = {}
-    if picked:
-        ids = {int(b["id"]) for b in picked}
+    if ranked:
+        ids = {int(b["id"]) for b in ranked}
         for p in rank_posts(all_posts(cur, targets, limit=2000), "", seen_map(cur, creator_id), rng):
             bid = int(p["brand"]["id"])
             if bid in ids:
                 by_brand.setdefault(bid, []).append(p)
 
+    picked = balanced_mix(ranked, lambda c: bool(by_brand.get(int(c["id"]))), size)
     cards = []
     for c in picked:
         bid = int(c["id"])
@@ -478,5 +498,5 @@ def matches(conn, creator_id: int, niche: Optional[str] = None, exclude: Optiona
         cards.append({"brand": brand, "signals": _signals(brand, posts), "why": c.get("reply_reason") or "",
                       "description": short_description(c.get("description")),
                       "posts": [p["post"] for p in posts]})
-    return {"brands": cards, "targets": len(targets), "has_more": len(picked) >= size,
+    return {"brands": cards, "targets": len(targets), "has_more": len(ranked) > len(picked),
             "note": getattr(ranking, "note", ""), "starter": bool(getattr(ranking, "starter", False))}

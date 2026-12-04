@@ -268,8 +268,10 @@ class BrandMatchesTests(unittest.TestCase):
         fn, calls = self._rank([5, 1, 2])
         data = feed.matches(self.conn, 1, size=8, rng=random.Random(1), rank_fn=fn)
         self.assertEqual(calls[0]["surface"], "matches")
-        self.assertEqual([c["brand"]["name"] for c in data["brands"]], ["Calm Skin", "Glow", "Byoma"])
-        calm, glow, byoma = data["brands"]
+        self.assertEqual(calls[0]["n"], 8 * feed.POOL_FACTOR)
+        # balanced: Thanos's #1 (no posts) waits for the two brands with posts, then fills
+        self.assertEqual([c["brand"]["name"] for c in data["brands"]], ["Glow", "Byoma", "Calm Skin"])
+        glow, byoma, calm = data["brands"]
         self.assertEqual(calm["posts"], [])
         self.assertEqual(calm["why"], "Replies to creators")
         self.assertEqual(calm["signals"], [])
@@ -289,6 +291,13 @@ class BrandMatchesTests(unittest.TestCase):
         self.assertEqual(calls[0]["exclude"], [1])
         self.assertEqual([c["brand"]["name"] for c in data["brands"]], ["Byoma", "Calm Skin"])
         self.assertFalse(data["has_more"])
+
+    def test_balanced_mix_keeps_order_two_with_posts_in_three(self):
+        ranked = list("abcdefgh")
+        rich = set("aceg")
+        out = feed.balanced_mix(ranked, lambda c: c in rich, 6)
+        self.assertEqual(out, ["a", "c", "b", "e", "g", "d"])
+        self.assertEqual(feed.balanced_mix(list("bd"), lambda c: c in rich, 4), ["b", "d"])
 
 
 def test_short_description_keeps_the_first_sentence_and_cuts_on_a_word():
