@@ -60,3 +60,18 @@ def test_swap_ignores_brands_that_are_not_waiting():
 def test_nothing_waiting_means_a_plain_paywall():
     with mock.patch("services.unlock_quota.pending_send_ids", return_value=set()):
         assert rp._waiting_pitches(FakeConn(FakeCur()), 1, {}) is None
+
+
+def test_preview_gives_the_credit_back_only_when_the_draft_took_it():
+    state = SimpleNamespace(notes={"pending_pitch": {"brand_id": 7, "name": "Moon Juice"}}, balance=None)
+    conn = FakeConn(FakeCur())
+    with mock.patch("services.unlock_quota.pending_send_ids", return_value=set()), \
+            mock.patch("services.unlock_quota.brand_already_delivered", return_value=False):
+        assert rp._brand_held(conn, 1, 7) is False
+    with mock.patch("services.unlock_quota.release_unsent", return_value=True) as rel, \
+            mock.patch.object(rp, "_unlock_balance", return_value={"remaining": 3}):
+        rp._release_preview(conn, 1, 7, state)
+    rel.assert_called_once()
+    assert "pending_pitch" not in state.notes and state.balance == {"remaining": 3}
+    with mock.patch("services.unlock_quota.pending_send_ids", return_value={7}):
+        assert rp._brand_held(conn, 1, 7) is True  # already written before: never released
