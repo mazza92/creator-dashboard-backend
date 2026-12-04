@@ -416,20 +416,33 @@ MATCH_POSTS = 3
 MATCHES_MAX = 24
 
 
-def _signals(brand: Dict[str, Any], posts: List[Dict[str, Any]]) -> List[str]:
+def _signals(brand: Dict[str, Any], posts: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """Badges for a card, each with an id the app styles: active / paid / creators / gifting. The verified
+    contact is not a badge (every card is emailable); the app shows it next to the category."""
     out = []
     newest = min((_age_days(p.get("created_at")) for p in posts), default=999.0)
     if newest <= 7:
-        out.append("Worked with a creator this week")
+        out.append({"id": "active", "label": "Active this week"})
     if any((p.get("post") or {}).get("signal") == "paid" for p in posts):
-        out.append("Pays for UGC")
-    if int(brand.get("creators_30d") or 0) >= 2:
-        out.append(f"{brand['creators_30d']} creators this month")
+        out.append({"id": "paid", "label": "Pays for UGC"})
+    n = int(brand.get("creators_30d") or 0)
+    if n >= 2:
+        out.append({"id": "creators", "label": f"{n} creators this month"})
     elif brand.get("gifting_confirmed"):
-        out.append("Gifting creators now")
-    if brand.get("has_email"):
-        out.append("Verified contact")
+        out.append({"id": "gifting", "label": "Gifting now"})
     return out[:3]
+
+
+def short_description(text: Any, limit: int = 120) -> str:
+    """First sentence of the brand description, cut on a word under `limit` characters."""
+    s = " ".join(str(text or "").split())
+    if not s:
+        return ""
+    first = s.split(". ")[0].rstrip(".")
+    if len(first) <= limit:
+        return first + "."
+    cut = first[:limit].rsplit(" ", 1)[0].rstrip(",;:-")
+    return cut + "…"
 
 
 def matches(conn, creator_id: int, niche: Optional[str] = None, exclude: Optional[List[int]] = None,
@@ -463,6 +476,7 @@ def matches(conn, creator_id: int, niche: Optional[str] = None, exclude: Optiona
         brand = _brand_card({**c, "has_email": bool(c.get("has_email_contact") or c.get("contact_email")), "creators_30d": len(recent - {None})}, targets)
         posts = sorted(posts, key=lambda p: not p.get("stored_cover"))[:MATCH_POSTS]
         cards.append({"brand": brand, "signals": _signals(brand, posts), "why": c.get("reply_reason") or "",
+                      "description": short_description(c.get("description")),
                       "posts": [p["post"] for p in posts]})
     return {"brands": cards, "targets": len(targets), "has_more": len(picked) >= size,
             "note": getattr(ranking, "note", ""), "starter": bool(getattr(ranking, "starter", False))}

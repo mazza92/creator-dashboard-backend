@@ -257,6 +257,7 @@ class BrandMatchesTests(unittest.TestCase):
         def fn(conn, creator_id, surface, n, exclude_ids):
             calls.append({"surface": surface, "n": n, "exclude": list(exclude_ids)})
             brands = [{"id": i, "brand_name": names[i], "name": names[i], "category": "skincare",
+                       "description": "Barrier-first skincare for sensitive skin. Made in Seoul." if i == 1 else None,
                        "contact_email": f"x@{i}.co", "reply_reason": "Replies to creators" if i == 5 else ""}
                       for i in ids if i not in exclude_ids][:n]
             return SimpleNamespace(brands=brands, note="", starter=starter)
@@ -271,11 +272,14 @@ class BrandMatchesTests(unittest.TestCase):
         calm, glow, byoma = data["brands"]
         self.assertEqual(calm["posts"], [])
         self.assertEqual(calm["why"], "Replies to creators")
-        self.assertEqual(calm["signals"], ["Verified contact"])
+        self.assertEqual(calm["signals"], [])
+        self.assertTrue(calm["brand"]["has_email"])
         self.assertEqual({p["creator_handle"] for p in glow["posts"]}, {"maya", "ana"})
-        self.assertIn("2 creators this month", glow["signals"])
-        self.assertIn("Worked with a creator this week", glow["signals"])
-        self.assertIn("Pays for UGC", byoma["signals"])
+        self.assertEqual([s["id"] for s in glow["signals"]], ["active", "creators"])
+        self.assertEqual(glow["signals"][1]["label"], "2 creators this month")
+        self.assertEqual(glow["description"], "Barrier-first skincare for sensitive skin.")
+        self.assertEqual(calm["description"], "")
+        self.assertIn("paid", [s["id"] for s in byoma["signals"]])
         self.assertNotIn("Pup", [c["brand"]["name"] for c in data["brands"]])  # posts never add brands Thanos left out
 
     def test_exclude_goes_to_thanos_and_has_more_follows_the_page(self):
@@ -285,3 +289,11 @@ class BrandMatchesTests(unittest.TestCase):
         self.assertEqual(calls[0]["exclude"], [1])
         self.assertEqual([c["brand"]["name"] for c in data["brands"]], ["Byoma", "Calm Skin"])
         self.assertFalse(data["has_more"])
+
+
+def test_short_description_keeps_the_first_sentence_and_cuts_on_a_word():
+    assert feed.short_description("Clean makeup. Made in LA.") == "Clean makeup."
+    long = "Sculpting activewear designed in Perth for training, travel and everyday wear with recycled fabrics everywhere"
+    out = feed.short_description(long, limit=60)
+    assert out.endswith("…") and len(out) <= 61 and not out[:-1].endswith(" ")
+    assert feed.short_description(None) == ""
