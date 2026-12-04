@@ -239,3 +239,28 @@ class TestDailyUgcSources(unittest.TestCase):
         conn = mock.MagicMock()
         ap._publish(conn, 5)
         self.assertIn("published_at = NOW()", conn.cursor.return_value.execute.call_args.args[0])
+
+
+class RadarCannotStopTheRun(unittest.TestCase):
+    """Dec 4 2026: the Radar query failed ("id is ambiguous") and took curated/other sources down with it."""
+
+    def test_radar_failure_still_judges_other_sources(self):
+        recorded = []
+        with mock.patch("services.db_ddl.ensure_columns"), \
+                mock.patch.object(ap, "_drafts", return_value=[]), \
+                mock.patch.object(ap, "_radar_drafts", side_effect=RuntimeError('column reference "id" is ambiguous')), \
+                mock.patch.object(ap, "_other_drafts", return_value=[dict(READY)]), \
+                mock.patch.object(ap, "_stored_level", return_value=None), \
+                mock.patch.object(ap, "_record", side_effect=lambda c, b, m, miss: recorded.append(b["id"])), \
+                mock.patch.object(ap, "_publish"), mock.patch.object(ap, "_tried"), \
+                mock.patch("services.contact_repair.hunter_verify"):
+            out = ap.run(mock.MagicMock())
+        self.assertIn("ambiguous", out["radar_error"])
+        self.assertEqual(recorded, [7])
+
+    def test_radar_query_reads_draft_columns_in_a_subquery(self):
+        conn = mock.MagicMock()
+        ap._radar_drafts(conn, 5)
+        sql = conn.cursor.return_value.execute.call_args.args[0]
+        self.assertIn("SELECT x.*, db.id AS discovered_id", sql)
+        self.assertIn(") x", sql)
