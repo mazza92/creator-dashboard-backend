@@ -23,7 +23,7 @@ from typing import Any, Dict, Optional
 
 STARTER_DAYS = 21
 STARTER_SENDS = 40
-STARTER_SURFACES = ("autopilot", "plan", "polly", "first_matches")
+STARTER_SURFACES = ("autopilot", "plan", "polly", "first_matches", "matches")
 
 
 def _aware(value):

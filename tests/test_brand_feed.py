@@ -249,31 +249,39 @@ class BrandMatchesTests(unittest.TestCase):
     setUp = BrandFeedTests.setUp
     tearDown = BrandFeedTests.tearDown
 
-    def test_posts_grouped_per_brand_with_signals(self):
-        import random
-        data = feed.matches(self.conn, 1, "skincare", size=8, rng=random.Random(1))
-        names = [c["brand"]["name"] for c in data["brands"]]
-        self.assertEqual(names.count("Glow"), 1)
-        self.assertNotIn("Drafty", names)
-        glow = next(c for c in data["brands"] if c["brand"]["name"] == "Glow")
-        self.assertEqual(len(glow["posts"]), 2)
-        self.assertIn("2 creators this month", glow["signals"])
-        self.assertIn("Worked with a creator this week", glow["signals"])
-        byoma = next(c for c in data["brands"] if c["brand"]["name"] == "Byoma")
-        self.assertIn("Pays for UGC", byoma["signals"])
+    def _rank(self, ids, starter=False):
+        from types import SimpleNamespace
+        names = {1: 'Glow', 2: 'Byoma', 5: 'Calm Skin', 4: 'Pup'}
+        calls = []
 
-    def test_exclude_skips_brands_on_screen_and_directory_fills(self):
+        def fn(conn, creator_id, surface, n, exclude_ids):
+            calls.append({"surface": surface, "n": n, "exclude": list(exclude_ids)})
+            brands = [{"id": i, "brand_name": names[i], "name": names[i], "category": "skincare",
+                       "contact_email": f"x@{i}.co", "reply_reason": "Replies to creators" if i == 5 else ""}
+                      for i in ids if i not in exclude_ids][:n]
+            return SimpleNamespace(brands=brands, note="", starter=starter)
+        return fn, calls
+
+    def test_thanos_picks_and_orders_the_grid_posts_attach_per_brand(self):
         import random
-        from unittest import mock
-        calm = {"type": "brand", "key": "brand-5", "brand": {"id": 5, "name": "Calm Skin", "has_email": True,
-                                                             "reply_reason": "Replies to creators"}}
-        with mock.patch.object(feed, "directory_brands", return_value=[calm]) as dirb:
-            data = feed.matches(self.conn, 1, "skincare", exclude=["1"], size=6, rng=random.Random(2))
-        self.assertEqual(dirb.call_args.kwargs["creator_id"], 1)
-        names = [c["brand"]["name"] for c in data["brands"]]
-        self.assertNotIn("Glow", names)
-        self.assertIn("Calm Skin", names)
-        calm = next(c for c in data["brands"] if c["brand"]["name"] == "Calm Skin")
+        fn, calls = self._rank([5, 1, 2])
+        data = feed.matches(self.conn, 1, size=8, rng=random.Random(1), rank_fn=fn)
+        self.assertEqual(calls[0]["surface"], "matches")
+        self.assertEqual([c["brand"]["name"] for c in data["brands"]], ["Calm Skin", "Glow", "Byoma"])
+        calm, glow, byoma = data["brands"]
         self.assertEqual(calm["posts"], [])
         self.assertEqual(calm["why"], "Replies to creators")
         self.assertEqual(calm["signals"], ["Verified contact"])
+        self.assertEqual({p["creator_handle"] for p in glow["posts"]}, {"maya", "ana"})
+        self.assertIn("2 creators this month", glow["signals"])
+        self.assertIn("Worked with a creator this week", glow["signals"])
+        self.assertIn("Pays for UGC", byoma["signals"])
+        self.assertNotIn("Pup", [c["brand"]["name"] for c in data["brands"]])  # posts never add brands Thanos left out
+
+    def test_exclude_goes_to_thanos_and_has_more_follows_the_page(self):
+        import random
+        fn, calls = self._rank([1, 2, 5])
+        data = feed.matches(self.conn, 1, exclude=["1", "x"], size=4, rng=random.Random(2), rank_fn=fn)
+        self.assertEqual(calls[0]["exclude"], [1])
+        self.assertEqual([c["brand"]["name"] for c in data["brands"]], ["Byoma", "Calm Skin"])
+        self.assertFalse(data["has_more"])

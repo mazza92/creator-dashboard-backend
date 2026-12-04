@@ -51,6 +51,8 @@ SURFACES: Dict[str, Dict[str, Any]] = {
     "autopilot": {"require": "email", "include_saved": True},
     "plan": {"require": "email", "include_saved": True},
     "for_you": {"require": "contact", "include_saved": False},
+    # Creator home grid (Dec 2026): every card can be emailed or handed to the assistant; saved brands stay.
+    "matches": {"require": "email", "include_saved": True},
     "hotlist": {"require": "email", "include_saved": False},
     "alternatives": {"require": "email", "include_saved": False, "explore": False},
     "checkin": {"require": "email", "include_saved": False},

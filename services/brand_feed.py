@@ -433,48 +433,36 @@ def _signals(brand: Dict[str, Any], posts: List[Dict[str, Any]]) -> List[str]:
 
 
 def matches(conn, creator_id: int, niche: Optional[str] = None, exclude: Optional[List[int]] = None,
-            size: int = 12, rng: Optional[random.Random] = None) -> Dict[str, Any]:
-    """{'brands': [{brand, posts[<=3], signals[]}], 'has_more'}: brands with recent creator posts first, then
-    directory brands for the niche. `exclude` = brand ids already on screen."""
+            size: int = 12, rng: Optional[random.Random] = None, rank_fn=None) -> Dict[str, Any]:
+    """{'brands': [{brand, posts[<=3], signals[], why}], 'has_more'}. Thanos picks and orders the brands for this
+    creator (surface "matches": emailable, niche ladder, starter mode, country focus, cold brands out); each card
+    then gets that brand's scraped gifted/paid creator posts. `exclude` = brand ids already on screen."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     rng = rng or random.Random()
     size = max(4, min(int(size or 12), MATCHES_MAX))
-    niche = (niche or "").strip().lower()
-    if niche not in NICHE_CATEGORIES:
-        niche = creator_niche(cur, creator_id) if niche != "all" else ""
+    skip = [int(b) for b in (exclude or []) if str(b).isdigit()]
+    if rank_fn is None:
+        from services.thanos import rank as rank_fn
+    ranking = rank_fn(conn, creator_id, surface="matches", n=size, exclude_ids=skip)
+    picked = list(ranking.brands)[:size]
     targets = target_ids(cur, creator_id)
-    seen = seen_map(cur, creator_id)
-    skip = {int(b) for b in (exclude or []) if str(b).isdigit()}
 
-    order: List[int] = []
-    grouped: Dict[int, Dict[str, Any]] = {}
-    for p in rank_posts(all_posts(cur, targets), niche, seen, rng):
-        bid = p["brand"]["id"]
-        if bid in skip:
-            continue
-        if bid not in grouped:
-            grouped[bid] = {"brand": p["brand"], "posts": []}
-            order.append(bid)
-        if len(grouped[bid]["posts"]) < MATCH_POSTS:
-            grouped[bid]["posts"].append(p)
+    by_brand: Dict[int, List[Dict[str, Any]]] = {}
+    if picked:
+        ids = {int(b["id"]) for b in picked}
+        for p in rank_posts(all_posts(cur, targets, limit=2000), "", seen_map(cur, creator_id), rng):
+            bid = int(p["brand"]["id"])
+            if bid in ids:
+                by_brand.setdefault(bid, []).append(p)
 
     cards = []
-    for bid in order[:size]:
-        g = grouped[bid]
-        g["posts"].sort(key=lambda p: not p.get("stored_cover"))
-        cards.append({"brand": g["brand"], "signals": _signals(g["brand"], g["posts"]),
-                      "posts": [p["post"] for p in g["posts"]]})
-    if len(cards) < size:
-        taken = list(skip) + [c["brand"]["id"] for c in cards]
-        try:
-            extra = directory_brands(cur, niche, taken, targets, limit=size - len(cards), creator_id=creator_id)
-        except Exception as err:  # noqa: BLE001  personal ranking down: the niche ranking still fills the grid
-            print(f"[brand-matches] personal ranking skipped for {creator_id}: {err}")
-            conn.rollback()
-            cur = conn.cursor(cursor_factory=RealDictCursor)
-            extra = directory_brands(cur, niche, taken, targets, limit=size - len(cards))
-        for b in extra:
-            cards.append({"brand": b["brand"], "signals": _signals(b["brand"], []), "posts": [],
-                          "why": b["brand"].get("reply_reason")})
-    more = len(order) > size or len(cards) >= size
-    return {"niche": niche, "brands": cards[:size], "targets": len(targets), "has_more": more}
+    for c in picked:
+        bid = int(c["id"])
+        posts = by_brand.get(bid, [])
+        recent = {(p.get("post") or {}).get("creator_handle") for p in posts if _age_days(p.get("created_at")) <= EVIDENCE_DAYS}
+        brand = _brand_card({**c, "has_email": bool(c.get("has_email_contact") or c.get("contact_email")), "creators_30d": len(recent - {None})}, targets)
+        posts = sorted(posts, key=lambda p: not p.get("stored_cover"))[:MATCH_POSTS]
+        cards.append({"brand": brand, "signals": _signals(brand, posts), "why": c.get("reply_reason") or "",
+                      "posts": [p["post"] for p in posts]})
+    return {"brands": cards, "targets": len(targets), "has_more": len(picked) >= size,
+            "note": getattr(ranking, "note", ""), "starter": bool(getattr(ranking, "starter", False))}
