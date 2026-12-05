@@ -643,6 +643,13 @@ def _ensure_brief_column(conn, cursor) -> bool:
     if _BRIEF_COL_READY:
         return True
     try:
+        # The column is normally there already: a plain read says so without DDL or touching the caller's transaction
+        # (Dec 2026: every gigs request logged "set_session cannot be used inside a transaction" and dropped briefs).
+        cursor.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'opportunities' "
+                       "AND column_name = 'listing_brief'")
+        if cursor.fetchone():
+            _BRIEF_COL_READY = True
+            return True
         prev = getattr(conn, "autocommit", False)
         conn.autocommit = True
         try:

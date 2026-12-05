@@ -932,7 +932,8 @@ def _setup_payload(conn, creator_id, creator, notes):
     raw = dict(notes.get("pitch_profile") or {})
     facts = load_facts(conn, creator_id)
     stats = creator_stats(conn, creator_id)
-    cur = conn.cursor()
+    from psycopg2.extras import RealDictCursor
+    cur = conn.cursor(cursor_factory=RealDictCursor)  # _live_pitch_posts reads the row as a dict
     posts = _live_pitch_posts(cur, creator.get("user_id")) or []
     picked = profile["proof_posts"] or stats.get("top_posts") or []
     prefs = get_prefs(notes)
