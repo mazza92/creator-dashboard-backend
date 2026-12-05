@@ -1218,7 +1218,7 @@ def google_signup():
                 elif approval_status in ('pending', 'rejected'):
                     redirect_url = '/creator/waitlist'
                 else:
-                    redirect_url = '/creator/dashboard/for-you'
+                    redirect_url = '/creator/dashboard/matches'
             else:
                 redirect_url = '/brand/workspace'
 
@@ -1751,7 +1751,7 @@ def login():
             elif approval_status in ('pending', 'rejected'):
                 redirect_url = '/creator/waitlist'
             else:
-                redirect_url = '/creator/dashboard/for-you'
+                redirect_url = '/creator/dashboard/matches'
         else:
             redirect_url = '/brand/workspace'
 
@@ -7905,7 +7905,7 @@ def verify_email():
         elif user['role'] == 'creator' and approval_status in ('pending', 'rejected'):
             redirect_url = '/creator/waitlist'
         else:
-            redirect_url = '/creator/dashboard/for-you' if user['role'] == 'creator' else '/brand/dashboard/overview'
+            redirect_url = '/creator/dashboard/matches' if user['role'] == 'creator' else '/brand/dashboard/overview'
 
         app.logger.info(f"🟢 Email verified for {email}, onboarding_completed={onboarding_completed}, redirecting to: {redirect_url}")
 
