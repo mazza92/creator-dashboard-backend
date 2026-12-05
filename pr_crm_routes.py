@@ -6294,8 +6294,6 @@ def generate_ai_followup(brand, creator, original_pitch=None, days_since_pitched
     Returns:
         dict with subject, body, timing_recommendation, etc.
     """
-    import google.generativeai as genai
-
     # Extract creator data
     creator_name = creator.get('first_name', '').strip() or creator.get('username', 'Creator')
     followers = (
@@ -6388,34 +6386,15 @@ Output as JSON with "subject" and "body" fields only. No markdown, just raw JSON
 """
 
     try:
-        # Check if Gemini is configured
-        api_key = os.environ.get('GEMINI_API_KEY') or os.environ.get('GOOGLE_AI_API_KEY')
-        if not api_key:
-            print("[generate_ai_followup] No Gemini API key, using template fallback")
-            return generate_followup_pitch_template(brand, creator, days_since_pitched)
-
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel('gemini-1.5-flash')
-
-        response = model.generate_content(
-            prompt,
-            generation_config=genai.types.GenerationConfig(
-                temperature=0.7,
-                max_output_tokens=300,
-            )
-        )
-
-        # Parse the response
-        response_text = response.text.strip()
-
-        # Clean up markdown code blocks if present
-        if response_text.startswith('```'):
-            response_text = re.sub(r'^```json?\s*', '', response_text)
-            response_text = re.sub(r'\s*```$', '', response_text)
-
-        result = json.loads(response_text)
-        subject = result.get('subject', f"Quick follow-up re: {brand_name}")
-        body = result.get('body', '')
+        # Same Gemini client as the pitch writer (google-genai). Dec 2026: this used the retired google.generativeai
+        # SDK and gemini-1.5-flash, which isn't installed, so every follow-up fell back to the fixed template.
+        from services.pitch_writer import gemini_json
+        result = gemini_json("You write short follow-up emails from UGC creators to brands. Reply with JSON only.",
+                             prompt, max_tokens=400) or {}
+        subject = (result.get('subject') or '').strip() or f"Quick follow-up re: {brand_name}"
+        body = (result.get('body') or '').strip()
+        if not body:
+            raise ValueError('empty follow-up from the model')
 
         # Add media kit link if published
         kit_published = creator.get('kit_published', False)
