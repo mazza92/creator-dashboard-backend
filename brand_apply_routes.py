@@ -1204,6 +1204,31 @@ def brand_feed():
         conn.close()
 
 
+def autopilot_marks(conn, creator_id, brand_ids):
+    """{brand_id: {status: scheduled|sent, at}} for brands on screen that the creator's autopilot already has, so
+    the home can flag them (Pro creators thought the assistant had missed brands it had lined up)."""
+    ids = [int(b) for b in brand_ids or [] if str(b).isdigit()]
+    if not ids:
+        return {}
+    try:
+        cur = conn.cursor()
+        cur.execute("""SELECT DISTINCT ON (brand_id) brand_id, status, scheduled_for, sent_at
+                       FROM polly_autopilot_queue
+                       WHERE creator_id = %s AND brand_id = ANY(%s) AND status IN ('draft', 'approved', 'sent')
+                       ORDER BY brand_id, (status = 'sent') DESC, id DESC""", (creator_id, ids))
+        out = {}
+        for bid, status, scheduled_for, sent_at in cur.fetchall():
+            sent = status == "sent"
+            when = sent_at if sent else scheduled_for
+            out[str(bid)] = {"status": "sent" if sent else "scheduled",
+                             "at": when.isoformat() if hasattr(when, "isoformat") else None}
+        return out
+    except Exception as err:  # noqa: BLE001
+        print(f"[brand-matches] autopilot marks skipped creator={creator_id}: {err}")
+        conn.rollback()
+        return {}
+
+
 def _unsent_pitches(conn, creator_id):
     """Brands with a pitch written but not sent (it holds a free credit): the home shows them first."""
     try:
@@ -1237,6 +1262,7 @@ def brand_matches():
     try:
         data = matches(conn, creator_id, request.args.get("niche"), exclude, size=size)
         data["waiting"] = _unsent_pitches(conn, creator_id)
+        data["autopilot"] = autopilot_marks(conn, creator_id, [c["brand"]["id"] for c in data.get("brands") or []])
         return jsonify({"success": True, **data})
     except Exception as err:
         conn.rollback()
