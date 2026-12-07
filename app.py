@@ -95,6 +95,7 @@ from routes.ugc_program import ugc_program_bp
 from routes.ugc_supply import ugc_supply_bp
 from routes.resend_webhooks import resend_webhooks_bp
 from content_submission_routes import content_hub_bp
+from routes.local import local_bp
 from creator_approval_routes import creator_approval_bp, init_approval_routes
 
 # In-house social scrapers for profile image extraction
@@ -416,6 +417,7 @@ app.register_blueprint(admin_creators_bp)
 app.register_blueprint(ugc_program_bp)
 app.register_blueprint(ugc_supply_bp)
 app.register_blueprint(content_hub_bp)
+app.register_blueprint(local_bp)
 app.register_blueprint(creator_approval_bp)
 
 from media_proxy_routes import media_proxy, persist_social_avatar
