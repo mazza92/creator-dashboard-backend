@@ -160,7 +160,7 @@ class CreatorRequestTests(unittest.TestCase):
         bell = cr.for_creator(self.conn, 1, since)
         self.assertEqual(len(bell), 1)
         href = cr.reply_href(bell[0], "Glossier")
-        self.assertTrue(href.startswith("mailto:sarah@glossier.com?subject=Re%3A%20your%20PR%20box"))
+        self.assertTrue(href.startswith("mailto:sarah@glossier.com?subject=Re%3A%20your%20product"))
 
 
 if __name__ == "__main__":
