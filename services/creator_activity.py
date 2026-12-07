@@ -108,7 +108,7 @@ def build_items(conn, creator_id: int, now: Optional[datetime] = None) -> List[D
         gifted = r.get("collab_type") == cr.GIFTED
         items.append({"id": f"request-{r['id']}", "kind": "brand_request", "icon": "request",
                       "at": _aware(r["delivered_at"]),
-                      "text": f"{brand} wants to " + ("send you a free PR box" if gifted else "work with you on paid UGC"),
+                      "text": f"{brand} wants to " + ("send you their product" if gifted else "work with you on paid UGC"),
                       "sub": f"\u201c{(r.get('note') or '')[:90]}\u201d Tap to reply", "href": cr.reply_href(r, brand)})
 
     sends: Dict[Any, Dict[str, Any]] = {}

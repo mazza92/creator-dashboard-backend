@@ -67,7 +67,7 @@ def default_note(first: str, collab_type: str) -> str:
     if collab_type == PAID:
         return (f"Hi {who}, we're looking for 2-3 UGC videos for an upcoming campaign and love your style. "
                 "Could we share our brief and budget?")
-    return f"Hi {who}, we love your content and would love to send you a free PR box. Interested?"
+    return f"Hi {who}, we love your content and would love to send you our product for an honest video. Interested?"
 
 
 def find_creator(conn, username: str) -> Optional[Dict[str, Any]]:
@@ -206,7 +206,7 @@ def deliver(conn, req: Dict[str, Any], mailer: Optional[Callable] = None,
     try:
         if note_fn is None:
             from services.polly_autopilot import post_thread_note as note_fn
-        kind = "a free PR box" if req["collab_type"] == GIFTED else "paid UGC"
+        kind = "their product" if req["collab_type"] == GIFTED else "paid UGC"
         note_fn(conn, creator["id"], f"**{brand_name}** wants to send you {kind}: \"{req['note'][:240]}\" "
                                      f"Reply to them at {req['email']}.", [],
                 dedupe_key=f"creator_request:{req['id']}", within=timedelta(days=30))
@@ -251,7 +251,7 @@ def for_creator(conn, creator_id: int, since) -> List[Dict[str, Any]]:
 
 
 def reply_href(req: Dict[str, Any], brand_name: str) -> str:
-    what = "your PR box" if req.get("collab_type") == GIFTED else "your UGC campaign"
+    what = "your product" if req.get("collab_type") == GIFTED else "your UGC campaign"
     return f"mailto:{req['email']}?subject={quote(f'Re: {what} ({brand_name} x Newcollab)')}"
 
 
@@ -298,7 +298,7 @@ def confirm_email(req: Dict[str, Any], creator: Dict[str, Any]):
 
 
 def creator_email(req: Dict[str, Any], brand_name: str, first: str):
-    what = "send you a free PR box" if req["collab_type"] == GIFTED else "work with you on paid UGC"
+    what = "send you their product" if req["collab_type"] == GIFTED else "work with you on paid UGC"
     subject = f"{brand_name} wants to {what}"
     body = (f"<p>Hi {escape(first or 'there')},</p>"
             f"<p><b>{escape(brand_name)}</b> found you through your Newcollab portfolio and wants to {what}.</p>"
