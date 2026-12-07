@@ -1429,7 +1429,12 @@ def apply_work_samples_to_pitch(
     urls = [u for u in (post_urls or []) if u and u not in body][:3]
     if not urls:
         return pitch
-    block = "A few recent posts:\n" + "\n".join(urls)
+    if re.search(r"newcollab\.co/kit/", body):
+        # The portfolio link already shows their videos: no block of long social URLs (Dec 2026, cleaner pitches).
+        out = dict(pitch)
+        out["sample_posts"] = urls
+        return out
+    block = f"A recent video: {urls[0]}"
     paras = body.rstrip().split("\n\n")
     ask_idx = next((i for i, p in enumerate(paras) if re.search(r"(?i)\bno fee\b|^rate:", p)), None)
     if ask_idx is not None:

@@ -118,13 +118,19 @@ class WorkSampleTests(unittest.TestCase):
         }
         out = apply_work_samples_to_pitch(pitch, self.URLS)
         paras = out["body"].split("\n\n")
-        self.assertTrue(paras[2].startswith("A few recent posts:"))
+        self.assertEqual(paras[2], "A recent video: " + self.URLS[0])  # one link, not a block
         self.assertTrue(paras[3].startswith("No fee"))
         self.assertIn("instagram.com/p/a1", out["mailto"])
 
     def test_samples_go_above_sign_off_without_ask(self):
         out = apply_work_samples_to_pitch({"body": "Hi team,\n\nLove it.\n\nMaya"}, self.URLS[:1])
-        self.assertEqual(out["body"].split("\n\n")[-2], "A few recent posts:\n" + self.URLS[0])
+        self.assertEqual(out["body"].split("\n\n")[-2], "A recent video: " + self.URLS[0])
+
+    def test_with_a_portfolio_link_no_social_urls_are_added(self):
+        body = "Hi team,\n\nLove it.\n\nMy recent videos: https://newcollab.co/kit/maya?ref=x\n\nMaya"
+        out = apply_work_samples_to_pitch({"body": body}, self.URLS)
+        self.assertEqual(out["body"], body)
+        self.assertEqual(out["sample_posts"], self.URLS[:3])
 
     def test_skips_links_already_in_pitch(self):
         pitch = {"body": f"Hi,\n\nSee {self.URLS[0]}\n\nMaya"}

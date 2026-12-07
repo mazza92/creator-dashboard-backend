@@ -47,7 +47,10 @@ class FinalizeTests(unittest.TestCase):
         self.assertNotIn("0.4%", body)                     # weak engagement hidden
         self.assertIn("No fee. Just product + shipping to Austin, United States.", body)  # ask kept
         self.assertIn("https://newcollab.co/kit/maya?ref=abc123", body)                   # tracked kit kept
-        self.assertIn("https://www.tiktok.com/@maya/video/1", body)
+        # One clean portfolio link, not a block of long social URLs
+        self.assertIn("My recent videos: https://newcollab.co/kit/maya?ref=abc123", body)
+        self.assertNotIn("https://www.tiktok.com/@maya/video/1", body)
+        self.assertNotIn("Recent posts:", body)
         self.assertRegex(body, r"(?m)^Maya$")                                              # real first name
         self.assertLessEqual(pw.words(body), pw.MAX_WORDS)
         self.assertNotIn("gifted trial", out["subject"])
@@ -215,3 +218,12 @@ class RosterReminderPauseTests(unittest.TestCase):
                 self.assertIsNone(rw.choose_trigger(object()))
             with mock.patch.object(rw, "_choose_trigger", return_value=rw.TriggerChoice(1, "first_nudge")):
                 self.assertEqual(rw.choose_trigger(object()).number, 1)
+
+
+
+def test_without_a_kit_the_pitch_shows_one_recent_video():
+    from services.pitch_writer import assemble
+    facts = {"brand": "Saltwell", "structure": "idea_first", "posts": ["https://tt/1", "https://tt/2"], "kit": "",
+             "ask": "No fee.", "first": "Maya", "close": "Worth a try?"}
+    body = assemble("I have an idea.", facts)
+    assert "A recent video: https://tt/1" in body and "https://tt/2" not in body

@@ -285,6 +285,125 @@ def campaigns():
         conn.close()
 
 
+# ----- "Get in touch" from a creator's portfolio: send first, account as a side effect (Dec 2026) -----------------
+
+def _request_error(err):
+    return jsonify({"success": False, "code": err.code, "error": str(err)}), err.status
+
+
+@brand_workspace_bp.route("/api/brand-workspace/creator-request", methods=["POST"])
+def creator_request():
+    """{creator, email | idToken, collab_type, note}. Google-verified: delivered now and signed in. Email: a confirm
+    link goes to that inbox first (delivery + sign-in happen on click)."""
+    from services import creator_requests as cr
+
+    body = _body()
+    verified_by, email = "email", str(body.get("email") or "")
+    if body.get("idToken"):
+        try:
+            email = _verify_google(str(body["idToken"])).get("email") or ""
+            verified_by = "google"
+        except Exception as err:
+            print(f"[creator-request] google verify failed: {type(err).__name__}: {err}")
+            return jsonify({"success": False, "error": "Google sign-in failed. Try again."}), 401
+    conn = _conn()
+    try:
+        out = cr.create(conn, username=str(body.get("creator") or ""), email=email,
+                        collab_type=str(body.get("collab_type") or ""), note=str(body.get("note") or ""),
+                        verified_by=verified_by)
+        creator = cr.find_creator(conn, out["creator"]["username"])
+        extra = {"request_id": out["id"], "request_token": out["token"], "status": out["status"], "email": email,
+                 "creator": out["creator"], "similar": cr.similar_count(conn, creator["id"]) if creator else 0}
+        if verified_by == "google":
+            return _signed_in(conn, out["user_id"], out["brand_id"], 201, **extra)
+        return jsonify({"success": True, **extra}), 201
+    except cr.RequestError as err:
+        return _request_error(err)
+    except Exception as err:
+        conn.rollback()
+        print(f"[creator-request] failed: {type(err).__name__}: {err!r}")
+        return jsonify({"success": False, "error": "Could not send your request. Try again."}), 500
+    finally:
+        conn.close()
+
+
+@brand_workspace_bp.route("/api/brand-workspace/creator-request/confirm", methods=["POST"])
+def creator_request_confirm():
+    """The emailed link: deliver the request and sign the brand in (no password)."""
+    from services import creator_requests as cr
+
+    conn = _conn()
+    try:
+        who = cr.confirm(conn, str(_body().get("token") or ""))
+        return _signed_in(conn, who["user_id"], who["brand_id"], request_id=who["request_id"],
+                          redirect_url="/brand/workspace?request=sent")
+    except cr.RequestError as err:
+        return _request_error(err)
+    except Exception as err:
+        conn.rollback()
+        print(f"[creator-request] confirm failed: {type(err).__name__}: {err!r}")
+        return jsonify({"success": False, "error": "Could not confirm. Try again."}), 500
+    finally:
+        conn.close()
+
+
+@brand_workspace_bp.route("/api/brand-workspace/creator-request/campaign", methods=["POST"])
+def creator_request_campaign():
+    """Post-send upsell: the same note as an open campaign creators can apply to (pending review, first one free)."""
+    from services import creator_requests as cr
+
+    try:
+        payload = request.get_json()  # the exact cached object brand_submit() reads below
+    except Exception:
+        payload = None
+    if not isinstance(payload, dict):
+        return jsonify({"success": False, "error": "Send the campaign as JSON."}), 400
+    conn = _conn()
+    try:
+        req = cr.by_token(conn, str(payload.get("token") or ""))
+        if not req or not cr._fresh(req):
+            return jsonify({"success": False, "code": "EXPIRED", "error": "This request has expired."}), 410
+        if req.get("opportunity_id"):
+            return jsonify({"success": True, "id": req["opportunity_id"], "already": True}), 200
+        product = " ".join(str(payload.get("product_name") or "").split())[:120]
+        try:
+            value = int(float(payload.get("pr_value_usd") or 0))
+        except (TypeError, ValueError):
+            value = 0
+        if not product or value <= 0:
+            return jsonify({"success": False, "error": "Add the product and its value."}), 400
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute("SELECT name, website, category FROM brands WHERE id = %s", (req["brand_id"],))
+        brand = dict(cur.fetchone() or {})
+        paid = req["collab_type"] == cr.PAID
+        payload.clear()
+        payload.update({
+            "brand_name": brand.get("name"), "brand_email": req["email"], "brand_website": brand.get("website") or "",
+            "brand_category": brand.get("category"), "product_name": product, "pr_value_usd": value,
+            "campaign_description": req["note"], "creator_count_range": "5-10", "spots_total": 10,
+            "shipping_regions": ["US"], "follower_ranges": ["1K-10K", "10K-50K"], "content_types": ["TikTok"],
+            "creator_niches": [], "additional_notes": ("Paid UGC. " if paid else "") + "From a creator request.",
+            "ref": "creator_request",
+        })
+        from opportunities_routes import brand_submit
+
+        resp = brand_submit()
+        resp, status = (resp if isinstance(resp, tuple) else (resp, resp.status_code))
+        data = resp.get_json() or {}
+        if status >= 300 or not data.get("id"):
+            return resp, status
+        cr.link_campaign(conn, req["id"], int(data["id"]))
+        if req.get("brand_id"):
+            ws.link_opportunity(conn, req["brand_id"], int(data["id"]), req["email"])
+        return jsonify({"success": True, "id": data["id"]}), 201
+    except Exception as err:
+        conn.rollback()
+        print(f"[creator-request] campaign failed: {type(err).__name__}: {err!r}")
+        return jsonify({"success": False, "error": "Could not create the campaign. Try again."}), 500
+    finally:
+        conn.close()
+
+
 @brand_workspace_bp.route("/api/brand-workspace/link-opportunity", methods=["POST"])
 def link_opportunity():
     conn = _conn()

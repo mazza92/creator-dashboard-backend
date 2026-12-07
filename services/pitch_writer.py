@@ -336,7 +336,7 @@ OPENER_SYSTEM = (
 
 REVIEW_SYSTEM = (
     "You are the last safety check on a short cold pitch from a UGC creator to a brand. The format is fixed and "
-    "proven: 'Hi <Brand> team,', a 1-2 sentence video idea, 'Recent posts:' links, a one-line offer (e.g. 'No fee. "
+    "proven: 'Hi <Brand> team,', a 1-2 sentence video idea, one portfolio link, a one-line offer (e.g. 'No fee. "
     "Just product + shipping to ...' or 'Rate: ...'), a short close question, the creator's first name and a "
     "portfolio link. Brand and product names are written the way the brand writes them (lowercase is fine), and the "
     "creator's handle can differ from their first name. Short and direct is the goal: do NOT judge style, tone, "
@@ -464,16 +464,19 @@ def assemble(opener: str, facts: Dict[str, Any]) -> str:
     proof = proof_line(facts)
     first = [opener, proof] if facts["structure"] != "results_first" or not proof else [proof, opener]
     lines = [f"Hi {facts['brand']} team,", "", " ".join(p for p in first if p)]
+    # One clean link, not a block of long social URLs (Dec 2026): the portfolio shows the recent videos, tracks the
+    # brand's visit, and a single link reads better and is kinder to deliverability than two or three.
     posts = facts.get("posts") or []
-    if posts:
-        lines += ["", "Recent posts:"] + posts[:2]
+    kit = facts.get("kit") or ""
+    if kit:
+        lines += ["", f"My recent videos: {kit}"]
+    elif posts:
+        lines += ["", f"A recent video: {posts[0]}"]
     if facts.get("ask"):
         lines += ["", facts["ask"]]
     lines += ["", facts.get("close") or "Worth a try?"]
     if facts.get("first"):
         lines.append(facts["first"])
-    if facts.get("kit"):
-        lines.append(facts["kit"])
     return "\n".join(lines)
 
 
