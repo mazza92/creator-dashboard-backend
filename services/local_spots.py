@@ -249,32 +249,98 @@ def country_code(value: Any) -> str:
     return _COUNTRY_NAMES.get(v.lower(), "")
 
 
-def city_suggestions(conn, query: str, country: str = "", limit: int = 6) -> List[Dict[str, Any]]:
-    """'will' -> [{city: 'Williamsburg', area: 'New York', spots: 14}, ...]: localities we have reachable spots in,
-    so a creator can't pick a place with an empty map."""
-    q = " ".join(str(query or "").split())[:60]
-    if len(q) < 2:
-        return []
+# What people type for a metro we cover, beyond its name and its spots' localities.
+ALIASES = {
+    "nyc": "new_york", "manhattan": "new_york", "new york city": "new_york", "ny": "new_york",
+    "gta": "toronto", "greater toronto": "toronto", "the 6ix": "toronto",
+    "miami beach": "miami", "miami-dade": "miami", "south beach": "miami",
+    "greater london": "london", "yeg": "edmonton", "brum": "birmingham",
+}
+
+
+def _fold(text: str) -> str:
+    """'Montréal ' -> 'montreal': accents and case don't stop a match."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode()
+    return " ".join(t.lower().split())
+
+
+def _locality_rows(conn, country: str = "") -> List[Dict[str, Any]]:
+    """Every locality with reachable spots: (locality, metro, country, spots, lat, lng). A few hundred rows."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute("""SELECT locality, metro, MAX(country) AS country, COUNT(*) AS spots,
                           AVG(lat) AS lat, AVG(lng) AS lng
                    FROM local_spots
-                   WHERE NOT hidden AND locality IS NOT NULL AND lower(locality) LIKE lower(%s)
+                   WHERE NOT hidden AND locality IS NOT NULL AND COALESCE(contact_email, email) IS NOT NULL
                      AND (%s = '' OR country = %s)
-                     AND COALESCE(contact_email, email) IS NOT NULL
-                   GROUP BY locality, metro ORDER BY COUNT(*) DESC LIMIT %s""",
-                (q + "%", country or "", country or "", limit))
-    out = [{"city": r["locality"], "area": METROS.get(r["metro"], {}).get("name", ""), "metro": r["metro"],
-            "country": r["country"], "spots": int(r["spots"]), "lat": float(r["lat"]), "lng": float(r["lng"])}
-           for r in cur.fetchall()]
-    # The metro itself ('London', 'Toronto') even when no spot's locality is spelled that way.
+                   GROUP BY locality, metro HAVING COUNT(*) >= %s""",
+                (country or "", country or "", MIN_SPOTS_TO_PROMISE))
+    return [{"city": r["locality"], "area": METROS.get(r["metro"], {}).get("name", ""), "metro": r["metro"],
+             "country": r["country"], "spots": int(r["spots"]), "lat": float(r["lat"]), "lng": float(r["lng"])}
+            for r in cur.fetchall()]
+
+
+def _metro_option(conn, key: str) -> Dict[str, Any]:
+    m = METROS[key]
+    x0, y0, x1, y1 = m["bbox"]
+    return {"city": m["name"], "area": m["name"], "metro": key, "country": m["country"],
+            "spots": metro_count(conn, key), "lat": (y0 + y1) / 2, "lng": (x0 + x1) / 2}
+
+
+def live_metros(conn, country: str = "") -> List[Dict[str, Any]]:
+    """The metros we cover (in this country first), biggest first: the 'live now' list."""
+    out = [_metro_option(conn, k) for k in METROS]
+    out = [o for o in out if o["spots"]]
+    out.sort(key=lambda o: (o["country"] != country, -o["spots"]))
+    return out
+
+
+def city_suggestions(conn, query: str, country: str = "", limit: int = 6) -> List[Dict[str, Any]]:
+    """'will' -> [{city: 'Williamsburg', area: 'New York', spots: 14}, ...]. Only places with reachable spots, so a
+    creator can't pick an empty map. Matches any word's start, ignores accents, knows aliases ('NYC', 'GTA').
+    An empty query gives the popular places (the metros, then the busiest neighbourhoods)."""
+    q = _fold(query)[:60]
+    rows = _locality_rows(conn, country)
+    if not q:
+        metros = [m for m in live_metros(conn, country) if not country or m["country"] == country]
+        top = sorted((r for r in rows if _fold(r["city"]) != _fold(r["area"])), key=lambda r: -r["spots"])
+        return (metros + top)[:limit]
+    if len(q) < 2:
+        return []
+
+    def score(name: str) -> int:
+        f = _fold(name)
+        if f == q:
+            return 0
+        if f.startswith(q):
+            return 1
+        if any(w.startswith(q) for w in f.replace("-", " ").split()):
+            return 2
+        return 9
+    found = []
     for key, m in METROS.items():
-        if m["name"].lower().startswith(q.lower()) and not any(o["city"].lower() == m["name"].lower() for o in out) \
-                and (not country or m["country"] == country):
-            x0, y0, x1, y1 = m["bbox"]
-            out.insert(0, {"city": m["name"], "area": m["name"], "metro": key, "country": m["country"],
-                           "spots": metro_count(conn, key), "lat": (y0 + y1) / 2, "lng": (x0 + x1) / 2})
-    return out[:limit]
+        if country and m["country"] != country:
+            continue
+        alias = [a for a, k in ALIASES.items() if k == key and (a == q or a.startswith(q))]
+        sc = 0 if alias else score(m["name"])
+        if sc < 9:
+            found.append((sc, -1_000_000, _metro_option(conn, key)))
+    for r in rows:
+        sc = score(r["city"])
+        if sc < 9 and not any(_fold(f[2]["city"]) == _fold(r["city"]) for f in found):
+            found.append((sc, -r["spots"], r))
+    found.sort(key=lambda f: (f[0], f[1]))
+    return [f[2] for f in found if f[2]["spots"]][:limit]
+
+
+def nearest_place(conn, lat: float, lng: float, max_km: float = 40.0) -> Optional[Dict[str, Any]]:
+    """'Use my location': the closest neighbourhood we have spots in, if one is near enough."""
+    best = None
+    for r in _locality_rows(conn):
+        d = km_between(lat, lng, r["lat"], r["lng"])
+        if d <= max_km and (best is None or d < best[0]):
+            best = (d, r)
+    return {**best[1], "km": round(best[0], 1)} if best else None
 
 
 def metro_count(conn, metro: str) -> int:
@@ -290,9 +356,10 @@ def save_location(conn, creator_id: int, *, country: str, city: str) -> Dict[str
     city = " ".join(str(city or "").split())[:80]
     if not city:
         raise ValueError("Add your city.")
+    typed = _fold(city.split(",")[0])
     match = None
-    for s in city_suggestions(conn, city.split(",")[0], country, limit=10):
-        if s["city"].lower() == city.split(",")[0].strip().lower():
+    for s in city_suggestions(conn, typed, country, limit=10):
+        if _fold(s["city"]) == typed or (ALIASES.get(typed) == s["metro"] and _fold(s["city"]) == _fold(s["area"])):
             match = s
             break
     cur = conn.cursor()

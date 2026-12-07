@@ -62,6 +62,30 @@ def get_cities(conn, creator_id):
     return jsonify({"success": True, "cities": _json_safe(out)})
 
 
+@local_bp.route("/places", methods=["GET"])
+@_with_creator
+def get_places(conn, creator_id):
+    """Before typing: the popular places for their country and every metro we're live in."""
+    from services import local_spots as ls
+    country = ls.country_code(request.args.get("country") or "")
+    return jsonify({"success": True, "popular": _json_safe(ls.city_suggestions(conn, "", country, limit=8)),
+                    "live": _json_safe(ls.live_metros(conn, country))})
+
+
+@local_bp.route("/nearest", methods=["GET"])
+@_with_creator
+def get_nearest(conn, creator_id):
+    """'Use my location': the closest neighbourhood with spots (the coordinates are not stored)."""
+    from services import local_spots as ls
+    try:
+        lat, lng = float(request.args.get("lat")), float(request.args.get("lng"))
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "lat and lng required"}), 400
+    place = ls.nearest_place(conn, lat, lng)
+    return jsonify({"success": True, "place": _json_safe(place),
+                    "live": [] if place else _json_safe(ls.live_metros(conn))})
+
+
 @local_bp.route("/location", methods=["POST"])
 @_with_creator
 def post_location(conn, creator_id):
