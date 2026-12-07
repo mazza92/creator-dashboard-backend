@@ -106,16 +106,18 @@ class LocalSpotsTests(unittest.TestCase):
         self.assertEqual(p["country"], "US")
         self.assertEqual(p["city_hint"], "Brooklyn")
         self.assertTrue(ls.summary(self.conn, p)["tour"])
+        self.assertEqual(ls.city_suggestions(self.conn, "bro", "US"), [])  # 2 reachable: below what we promise
+        ls.upsert_spots(self.conn, [spot(8)])
         sug = ls.city_suggestions(self.conn, "bro", "US")
         self.assertEqual(sug[0]["city"], "Brooklyn")
-        self.assertEqual(sug[0]["spots"], 2)  # reachable by email only (spot 3 has none yet, spot 4 is DM-only)
+        self.assertEqual(sug[0]["spots"], 3)  # reachable by email only (spot 3 has none yet, spot 4 is DM-only)
         saved = ls.save_location(self.conn, 1, country="United States", city="Brooklyn")
         self.assertEqual((saved["metro"], saved["covered"], saved["country"]), ("new_york", True, "US"))
         found = ls.search(self.conn, self.place())
         names = [s["name"] for s in found["spots"]]
         self.assertNotIn("Spot 5", names)  # the Bronx is too far
-        self.assertEqual(names[:2], ["Spot 1", "Spot 2"])  # beauty creator: reachable spas and salons first
-        self.assertEqual(found["counts"], {"spa": 1, "salon": 1})
+        self.assertEqual(set(names[:3]), {"Spot 1", "Spot 2", "Spot 8"})  # beauty: reachable spas and salons first
+        self.assertEqual(found["counts"], {"spa": 2, "salon": 1})
         dm = next(s for s in found["spots"] if s["name"] == "Spot 4")
         self.assertTrue(dm["dm_only"])
         ls.mark_tour_seen(self.conn, 1)
@@ -128,8 +130,8 @@ class LocalSpotsTests(unittest.TestCase):
         self.assertEqual((s["city"], s["covered"], s["reachable"], s["card"]), ("Lyon", False, 0, False))
 
     def test_hiding_the_card(self):
-        ls.save_location(self.conn, 1, country="US", city="Brooklyn")
         ls.upsert_spots(self.conn, [spot(6), spot(7)])
+        ls.save_location(self.conn, 1, country="US", city="Brooklyn")
         self.assertTrue(ls.summary(self.conn, self.place())["card"])
         ls.hide_card(self.conn, 1)
         self.assertFalse(ls.summary(self.conn, self.place())["card"])
@@ -269,3 +271,37 @@ class LocalRoutesTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 402)
         self.assertTrue(resp.get_json()["paywall"])
         self.assertEqual(self._post({"spot_id": 1})[0].status_code, 200)  # redrafting a pitched spot stays free
+
+
+class SuggestionTests(unittest.TestCase):
+    def setUp(self):
+        LocalSpotsTests.setUpClass()
+        self.h = LocalSpotsTests("test_category_mapping")
+        self.h.setUp()
+        self.conn = self.h.conn
+        ls.upsert_spots(self.conn, [spot(20 + i, locality="Williamsburg") for i in range(4)]
+                        + [spot(30 + i, locality="Montréal", metro="toronto", country="CA", lat=43.65, lng=-79.38)
+                           for i in range(3)])
+
+    def tearDown(self):
+        self.h.tearDown()
+        LocalSpotsTests.tearDownClass()
+
+    def test_word_start_accents_aliases_and_popular(self):
+        names = lambda q, c="": [s["city"] for s in ls.city_suggestions(self.conn, q, c)]  # noqa: E731
+        self.assertIn("Williamsburg", names("will"))
+        self.assertIn("Montréal", names("montreal"))
+        self.assertEqual(names("nyc")[0], "New York")
+        self.assertEqual(names("los angeles"), [])  # not covered: nothing to pick
+        self.assertNotIn("Montréal", names("mont", "US"))
+        popular = ls.city_suggestions(self.conn, "", "US")
+        self.assertEqual(popular[0]["city"], "New York")
+        self.assertIn("Williamsburg", [p["city"] for p in popular])
+        self.assertNotIn("Brooklyn", [p["city"] for p in popular])  # 2 reachable spots: below the 3 we promise
+
+    def test_nearest_and_alias_save(self):
+        near = ls.nearest_place(self.conn, 40.72, -73.96)
+        self.assertEqual(near["city"], "Williamsburg")
+        self.assertIsNone(ls.nearest_place(self.conn, 34.05, -118.24))  # Los Angeles
+        saved = ls.save_location(self.conn, 1, country="US", city="NYC")
+        self.assertEqual((saved["metro"], saved["covered"]), ("new_york", True))
