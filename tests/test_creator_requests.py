@@ -82,7 +82,7 @@ class CreatorRequestTests(unittest.TestCase):
         to, subject, html = self.mail.call_args.args
         self.assertEqual(to, "sarah@glossier.com")
         self.assertIn("Confirm your request to Alyssa", subject)
-        self.assertIn(f"/for-brands/confirm?token={out['token']}", html)
+        self.assertIn(f"https://app.newcollab.co/for-brands/confirm?token={out['token']}", html)
         cur = self.conn.cursor()
         cur.execute("SELECT website, name FROM brands WHERE id = %s", (out["brand_id"],))
         self.assertEqual(cur.fetchone()[0], "https://glossier.com")
@@ -112,7 +112,13 @@ class CreatorRequestTests(unittest.TestCase):
             self._create(email="sarah@gmail.com")
         self.assertEqual(e.exception.code, "NOT_A_BRAND")
         with self.assertRaises(cr.RequestError) as e:
-            self._create(email="ana@gmail.com")
+            self._create(email="sarah@gmail.com", verified_by="google")
+        self.assertEqual(e.exception.code, "NOT_A_BRAND")
+        self.assertIn("Google Workspace", str(e.exception))
+        self.conn.cursor().execute("UPDATE users SET email = 'ana@anastudio.com' WHERE id = 2")
+        self.conn.commit()
+        with self.assertRaises(cr.RequestError) as e:
+            self._create(email="ana@anastudio.com")
         self.assertEqual(e.exception.code, "CREATOR_ACCOUNT")
         with self.assertRaises(cr.RequestError) as e:
             self._create(username="nobody")

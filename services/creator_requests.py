@@ -124,6 +124,10 @@ def create(conn, *, username: str, email: str, collab_type: str, note: str, veri
     email = ws.clean_email(email)
     if not re.match(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$", email or "", re.I):
         raise RequestError("Add your work email.", "EMAIL", 400)
+    if ws.is_free_mail(email):  # Google sign-ins too: a personal Gmail is not a brand
+        raise RequestError("Use your brand's Google Workspace account, not a personal Gmail."
+                           if verified_by == "google" else "Use your brand's work email (like you@yourbrand.com).",
+                           "NOT_A_BRAND", 400)
     collab_type = collab_type if collab_type in TYPES else GIFTED
     note = " ".join(str(note or "").split())[:NOTE_MAX] or default_note(creator.get("first_name") or "", collab_type)
     if _sent_today(conn, email) >= PER_EMAIL_PER_DAY:
@@ -235,7 +239,8 @@ def similar_count(conn, creator_id: int) -> int:
 # ----- emails -----------------------------------------------------------------------------------------------------
 
 def _frontend() -> str:
-    return (os.getenv("FRONTEND_URL") or "https://app.newcollab.co").rstrip("/")
+    # The React app, not FRONTEND_URL: in prod that is the marketing site (newcollab.co), which 404s on /for-brands/confirm.
+    return (os.getenv("BRAND_APP_URL") or "https://app.newcollab.co").rstrip("/")
 
 
 def confirm_url(token: str) -> str:
