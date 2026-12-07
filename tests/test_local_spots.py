@@ -1,0 +1,271 @@
+"""Local pitching: spots near a creator, the welcome tour's city, the free allowance, spots becoming local brands,
+enrichment and the shipped bundle."""
+
+import gzip
+import json
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+
+import psycopg2
+
+from services import local_pitch as lp
+from services import local_spots as ls
+
+SCHEMA = "local_spots_t"
+DDL = f"""
+DROP SCHEMA IF EXISTS {SCHEMA} CASCADE;
+CREATE SCHEMA {SCHEMA};
+SET search_path TO {SCHEMA};
+CREATE TABLE users (id SERIAL PRIMARY KEY, first_name TEXT, country TEXT);
+CREATE TABLE creators (id SERIAL PRIMARY KEY, user_id INTEGER, username TEXT, kit_slug TEXT, niche TEXT,
+                       creator_niches JSONB, country TEXT, rates_reel NUMERIC, rates_tiktok NUMERIC, rates_photo NUMERIC,
+                       rates_gifted BOOLEAN, unlocks_tier TEXT, subscription_tier TEXT, social_follower_count INTEGER,
+                       social_platform TEXT, shipping_address JSONB);
+CREATE TABLE pr_brands (id SERIAL PRIMARY KEY, brand_name VARCHAR UNIQUE NOT NULL, website VARCHAR, logo_url VARCHAR,
+                        cover_image_url VARCHAR, contact_email VARCHAR, instagram_handle VARCHAR, category VARCHAR,
+                        description TEXT, regions JSONB, status VARCHAR, source VARCHAR, created_at TIMESTAMP,
+                        updated_at TIMESTAMP, discovered_at TIMESTAMP, responses_received INTEGER NOT NULL DEFAULT 0);
+"""
+
+
+def _conn():
+    return psycopg2.connect(host=os.getenv("DB_HOST"), port=os.getenv("DB_PORT"), dbname=os.getenv("DB_NAME"),
+                            user=os.getenv("DB_USER"), password=os.getenv("DB_PASSWORD") or None,
+                            options=f"-c search_path={SCHEMA}")
+
+
+def spot(i, **kw):
+    base = {"source_id": f"ov{i}", "name": f"Spot {i}", "category": "spa", "subtype": "day_spa", "metro": "new_york",
+            "locality": "Brooklyn", "region": "NY", "country": "US", "address": f"{i} Bedford Ave", "postcode": "11211",
+            "lat": 40.714 + i * 0.001, "lng": -73.961, "website": f"https://spot{i}.com", "email": f"hello@spot{i}.com",
+            "instagram": None, "facebook": None, "phone": None, "confidence": 0.9}
+    base.update(kw)
+    return base
+
+
+class LocalSpotsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            boot = psycopg2.connect(host=os.getenv("DB_HOST"), port=os.getenv("DB_PORT"),
+                                    dbname=os.getenv("DB_NAME"), user=os.getenv("DB_USER"),
+                                    password=os.getenv("DB_PASSWORD") or None)
+        except Exception as err:
+            raise unittest.SkipTest(f"no db: {err}")
+        boot.autocommit = True
+        boot.cursor().execute(DDL)
+        boot.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            c = _conn()
+            c.autocommit = True
+            c.cursor().execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
+            c.close()
+        except Exception:
+            pass
+
+    def setUp(self):
+        self.conn = _conn()
+        cur = self.conn.cursor()
+        cur.execute("""DROP TABLE IF EXISTS local_spots, local_pitches, local_meta;
+                       TRUNCATE users, creators, pr_brands RESTART IDENTITY;
+                       INSERT INTO users (first_name, country) VALUES ('Mazza', 'US');
+                       INSERT INTO creators (user_id, username, niche, rates_reel, rates_gifted, social_follower_count,
+                                             social_platform, shipping_address)
+                       VALUES (1, 'mahery', 'Beauty', 52, TRUE, 2800, 'tiktok', '{"city": "Brooklyn"}');""")
+        self.conn.commit()
+        ls.ensure_schema(self.conn)
+        ls.ensure_pitch_log(self.conn)
+        ls.upsert_spots(self.conn, [spot(1), spot(2, category="salon", subtype="nail_salon"),
+                                    spot(3, category="restaurant", subtype="thai_restaurant", email=None),
+                                    spot(4, email=None, website=None, instagram="https://instagram.com/spot4"),
+                                    spot(5, locality="Bronx", lat=40.85, lng=-73.86)])
+
+    def tearDown(self):
+        self.conn.close()
+
+    def place(self):
+        return ls.creator_place(self.conn, 1)
+
+    def test_category_mapping(self):
+        self.assertEqual(ls.map_category("wellness_service", "medical_spa"), "spa")
+        self.assertEqual(ls.map_category("personal_or_beauty_service", "nail_salon"), "salon")
+        self.assertEqual(ls.map_category("restaurant", "thai_restaurant"), "restaurant")
+        self.assertEqual(ls.map_category("casual_eatery", "ice_cream_shop"), "cafe")
+        self.assertEqual(ls.map_category("fitness_studio", "pilates_studio"), "fitness")
+        self.assertEqual(ls.map_category("fashion_and_apparel_store", "clothing_store"), "boutique")
+        self.assertIsNone(ls.map_category("fashion_and_apparel_store", "eyewear_store"))
+        self.assertIsNone(ls.map_category("real_estate_service", "real_estate_agent"))
+
+    def test_tour_city_country_and_nearby_counts(self):
+        p = self.place()
+        self.assertEqual(p["country"], "US")
+        self.assertEqual(p["city_hint"], "Brooklyn")
+        self.assertTrue(ls.summary(self.conn, p)["tour"])
+        sug = ls.city_suggestions(self.conn, "bro", "US")
+        self.assertEqual(sug[0]["city"], "Brooklyn")
+        self.assertEqual(sug[0]["spots"], 2)  # reachable by email only (spot 3 has none yet, spot 4 is DM-only)
+        saved = ls.save_location(self.conn, 1, country="United States", city="Brooklyn")
+        self.assertEqual((saved["metro"], saved["covered"], saved["country"]), ("new_york", True, "US"))
+        found = ls.search(self.conn, self.place())
+        names = [s["name"] for s in found["spots"]]
+        self.assertNotIn("Spot 5", names)  # the Bronx is too far
+        self.assertEqual(names[:2], ["Spot 1", "Spot 2"])  # beauty creator: reachable spas and salons first
+        self.assertEqual(found["counts"], {"spa": 1, "salon": 1})
+        dm = next(s for s in found["spots"] if s["name"] == "Spot 4")
+        self.assertTrue(dm["dm_only"])
+        ls.mark_tour_seen(self.conn, 1)
+        self.assertFalse(ls.summary(self.conn, self.place())["tour"])
+
+    def test_city_we_dont_cover_is_saved_and_the_card_waits(self):
+        saved = ls.save_location(self.conn, 1, country="FR", city="Lyon")
+        self.assertFalse(saved["covered"])
+        s = ls.summary(self.conn, self.place())
+        self.assertEqual((s["city"], s["covered"], s["reachable"], s["card"]), ("Lyon", False, 0, False))
+
+    def test_hiding_the_card(self):
+        ls.save_location(self.conn, 1, country="US", city="Brooklyn")
+        ls.upsert_spots(self.conn, [spot(6), spot(7)])
+        self.assertTrue(ls.summary(self.conn, self.place())["card"])
+        ls.hide_card(self.conn, 1)
+        self.assertFalse(ls.summary(self.conn, self.place())["card"])
+        later = datetime.now(timezone.utc) + timedelta(days=15)
+        self.assertTrue(ls.summary(self.conn, self.place(), now=later)["card"])
+
+    def test_free_allowance_and_promotion_to_a_hidden_local_brand(self):
+        p = self.place()
+        self.assertEqual(ls.allowance(self.conn, p)["free_left"], 3)
+        s1 = ls.load_spot(self.conn, 1)
+        bid = ls.promote(self.conn, s1)
+        cur = self.conn.cursor()
+        cur.execute("SELECT brand_name, status, source, contact_email FROM pr_brands WHERE id = %s", (bid,))
+        self.assertEqual(cur.fetchone(), ("Spot 1", "local", "local", "hello@spot1.com"))
+        self.assertTrue(ls.record_pitch(self.conn, 1, s1, bid, "both"))
+        self.assertFalse(ls.record_pitch(self.conn, 1, s1, bid, "both"))  # redrafting the same spot is free
+        self.assertEqual(ls.allowance(self.conn, p)["free_left"], 2)
+        self.assertEqual(ls.promote(self.conn, ls.load_spot(self.conn, 1)), bid)  # one row per spot
+        # A second spot with a taken name gets its neighbourhood.
+        cur.execute("UPDATE local_spots SET name = 'Spot 1' WHERE id = 2")
+        self.conn.commit()
+        bid2 = ls.promote(self.conn, ls.load_spot(self.conn, 2))
+        cur.execute("SELECT brand_name FROM pr_brands WHERE id = %s", (bid2,))
+        self.assertEqual(cur.fetchone()[0], "Spot 1 (Brooklyn)")
+        cur.execute("UPDATE creators SET unlocks_tier = 'pro'")
+        self.conn.commit()
+        self.assertTrue(ls.allowance(self.conn, self.place())["pro"])
+
+    def test_enrichment_keeps_real_images_and_finds_an_email(self):
+        def images(url):
+            if "spot3" in url:
+                return {"logo_url": "https://www.google.com/s2/favicons?domain=spot3.com", "cover_image_url": None}
+            return {"logo_url": f"{url}/logo.png", "cover_image_url": f"{url}/og.jpg"}
+        out = ls.enrich_batch(self.conn, limit=10, images=images, email_finder=lambda url: "Book@spot3.com",
+                              workers=2)
+        self.assertEqual(out["enriched"], 4)  # spot 4 has no website
+        s3, s1 = ls.load_spot(self.conn, 3), ls.load_spot(self.conn, 1)
+        self.assertIsNone(s3["logo_url"])  # a generic favicon is not a logo
+        self.assertEqual((s3["contact_email"], s3["contact_source"]), ("book@spot3.com", "website"))
+        self.assertEqual((s1["image_url"], s1["contact_source"]), ("https://spot1.com/og.jpg", "open_data"))
+        self.assertEqual(ls.enrich_batch(self.conn, images=images, email_finder=lambda u: "")["enriched"], 0)
+
+    def test_bundle_loads_once_per_version(self):
+        with tempfile.NamedTemporaryFile(suffix=".jsonl.gz", delete=False) as fh:
+            fh.write(gzip.compress("\n".join(json.dumps(spot(i)) for i in (10, 11)).encode()))
+        try:
+            self.assertEqual(ls.import_bundle(self.conn, fh.name), 2)
+            self.assertEqual(ls.import_bundle(self.conn, fh.name), 0)
+        finally:
+            os.unlink(fh.name)
+
+
+class LocalPitchTests(unittest.TestCase):
+    creator = {"id": 1, "first_name": "mazza", "niche": "Beauty", "city": "Williamsburg, Brooklyn",
+               "rates_reel": 52, "rates_tiktok": 0, "rates_gifted": True, "followers": 2800, "platform": "tiktok",
+               "username": "mahery"}
+    renew = {"id": 7, "name": "Renew Day Spa", "category": "spa", "subtype": "facial_spa", "locality": "Brooklyn"}
+
+    def test_offer_follows_the_portfolio(self):
+        self.assertEqual(lp.offer_for(self.creator)["kind"], "both")
+        self.assertEqual(lp.offer_for({**self.creator, "rates_gifted": False})["kind"], "paid")
+        self.assertEqual(lp.offer_for({**self.creator, "rates_reel": 0})["kind"], "invite")
+        self.assertEqual(lp.offer_for(self.creator, "paid")["kind"], "paid")
+        self.assertEqual(lp.offer_for({**self.creator, "rates_reel": 0}, "paid")["kind"], "invite")  # no rate set
+
+    def test_short_review_video_pitch(self):
+        p = lp.write(self.renew, self.creator, seed="x")
+        body = p["body"]
+        self.assertTrue(body.startswith("Hi Renew Day Spa team,"))
+        self.assertIn("I'm Mazza, a beauty creator here in Williamsburg.", body)
+        self.assertNotIn("2.8K", body)  # under 5K: no follower count
+        self.assertIn("facial spa", body)
+        self.assertIn("ad versions start at $52", body)
+        self.assertIn("https://newcollab.co/kit/mahery", body)
+        self.assertTrue(body.rstrip().endswith("Mazza"))
+        self.assertEqual(lp.issues(p), [])
+        self.assertLessEqual(lp.words(body), lp.MAX_WORDS)
+        self.assertNotRegex(body.lower(), r"google|yelp")
+
+    def test_each_offer_and_category_reads_right(self):
+        for cat, sub in (("restaurant", "thai_restaurant"), ("cafe", "coffee_shop"), ("salon", "nail_salon"),
+                         ("fitness", "pilates_studio"), ("boutique", "clothing_store")):
+            for offer in ("invite", "paid", "both"):
+                p = lp.write({**self.renew, "category": cat, "subtype": sub, "name": "Bloom"}, self.creator,
+                             offer=offer, seed=cat + offer)
+                self.assertEqual(lp.issues(p), [], (cat, offer, p))
+        paid = lp.write(self.renew, {**self.creator, "followers": 12000}, offer="paid")
+        self.assertIn("(12K followers on TikTok)", paid["body"])
+        self.assertIn("My rate is $52 for 2 videos", paid["body"])
+        invite = lp.write({**self.renew, "category": "restaurant", "subtype": "thai_restaurant"},
+                          {**self.creator, "rates_reel": 0})
+        self.assertIn("No fee, just a meal.", invite["body"])
+
+    def test_platform_reviews_are_refused(self):
+        bad = {"subject": "Hi", "body": "I'll leave you a 5-star Google review", "followup": "", "dm": ""}
+        self.assertIn("mentions_platform_reviews", lp.issues(bad))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class LocalRoutesTests(unittest.TestCase):
+    """POST /api/local/pitch/draft against the test schema: the pitch lands in Polly's outbox for Send."""
+
+    def setUp(self):
+        LocalSpotsTests.setUpClass()
+        self.helper = LocalSpotsTests("test_category_mapping")
+        self.helper.setUp()
+
+    def tearDown(self):
+        self.helper.tearDown()
+        LocalSpotsTests.tearDownClass()
+
+    def _post(self, body):
+        from unittest.mock import patch
+
+        from app import app
+        saved = {}
+        with patch("routes.polly._creator_auth", side_effect=lambda: (1, _conn(), {})), \
+             patch("services.polly_memory.load_thread", return_value={"notes": {}}), \
+             patch("services.polly_memory.save_notes", side_effect=lambda c, cid, notes: saved.update(notes)), \
+             patch("services.polly_autopilot.gmail_connected_at", return_value=None):
+            resp = app.test_client().post("/api/local/pitch/draft", json=body)
+        return resp, saved
+
+    def test_draft_goes_to_the_outbox_and_the_fourth_new_spot_hits_the_paywall(self):
+        resp, saved = self._post({"spot_id": 1})
+        data = resp.get_json()
+        self.assertEqual(resp.status_code, 200, data)
+        bid = data["pitch"]["brand_id"]
+        self.assertEqual(saved["pitch_outbox"][str(bid)]["email"], "hello@spot1.com")
+        self.assertEqual((data["free_left"], data["offer"]["kind"]), (2, "both"))
+        for sid in (2, 3):
+            self.assertEqual(self._post({"spot_id": sid})[0].status_code, 200)
+        resp, _ = self._post({"spot_id": 4})
+        self.assertEqual(resp.status_code, 402)
+        self.assertTrue(resp.get_json()["paywall"])
+        self.assertEqual(self._post({"spot_id": 1})[0].status_code, 200)  # redrafting a pitched spot stays free

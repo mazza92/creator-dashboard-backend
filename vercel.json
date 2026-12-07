@@ -74,6 +74,10 @@
     {
       "path": "/api/atlas/cron/recompute",
       "schedule": "25 * * * *"
+    },
+    {
+      "path": "/api/local/cron/enrich",
+      "schedule": "*/5 * * * *"
     }
   ],
   "git": {
