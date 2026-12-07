@@ -150,6 +150,18 @@ class CreatorRequestTests(unittest.TestCase):
         self.assertTrue(note.startswith("Hi Alyssa, we're looking for 2-3 UGC videos"))
         self.assertEqual(cr.similar_count(self.conn, 1), 1)
 
+    def test_delivered_requests_show_in_the_brand_list_and_the_creator_bell(self):
+        out = self._create(note="Hi Alyssa, a box of our serum?")
+        self.assertEqual(cr.for_brand(self.conn, out["brand_id"]), [])  # not confirmed yet
+        cr.confirm(self.conn, out["token"], mailer=self.mail)
+        rows = cr.for_brand(self.conn, out["brand_id"])
+        self.assertEqual([(r["username"], r["status"]) for r in rows], [("alyssanicolee__", "sent")])
+        since = datetime.now(timezone.utc) - timedelta(days=1)
+        bell = cr.for_creator(self.conn, 1, since)
+        self.assertEqual(len(bell), 1)
+        href = cr.reply_href(bell[0], "Glossier")
+        self.assertTrue(href.startswith("mailto:sarah@glossier.com?subject=Re%3A%20your%20PR%20box"))
+
 
 if __name__ == "__main__":
     unittest.main()

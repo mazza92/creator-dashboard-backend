@@ -582,6 +582,21 @@ def saved():
         conn.close()
 
 
+@brand_workspace_bp.route("/api/brand-workspace/creator-requests", methods=["GET"])
+def creator_requests_list():
+    """Creators this brand reached from a portfolio (the workspace's 'Your creator requests')."""
+    from services import creator_requests as cr
+
+    conn = _conn()
+    try:
+        me, err = _require_brand(conn)
+        if err:
+            return err
+        return jsonify({"success": True, "requests": cr.for_brand(conn, me["brand"]["id"])})
+    finally:
+        conn.close()
+
+
 @brand_workspace_bp.route("/api/brand-workspace/saved/remove", methods=["POST"])
 def saved_remove():
     conn = _conn()
