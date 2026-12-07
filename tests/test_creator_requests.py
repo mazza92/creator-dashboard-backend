@@ -82,7 +82,7 @@ class CreatorRequestTests(unittest.TestCase):
         to, subject, html = self.mail.call_args.args
         self.assertEqual(to, "sarah@glossier.com")
         self.assertIn("Confirm your request to Alyssa", subject)
-        self.assertIn(f"/for-brands/confirm?token={out['token']}", html)
+        self.assertIn(f"https://app.newcollab.co/for-brands/confirm?token={out['token']}", html)
         cur = self.conn.cursor()
         cur.execute("SELECT website, name FROM brands WHERE id = %s", (out["brand_id"],))
         self.assertEqual(cur.fetchone()[0], "https://glossier.com")
@@ -112,7 +112,13 @@ class CreatorRequestTests(unittest.TestCase):
             self._create(email="sarah@gmail.com")
         self.assertEqual(e.exception.code, "NOT_A_BRAND")
         with self.assertRaises(cr.RequestError) as e:
-            self._create(email="ana@gmail.com")
+            self._create(email="sarah@gmail.com", verified_by="google")
+        self.assertEqual(e.exception.code, "NOT_A_BRAND")
+        self.assertIn("Google Workspace", str(e.exception))
+        self.conn.cursor().execute("UPDATE users SET email = 'ana@anastudio.com' WHERE id = 2")
+        self.conn.commit()
+        with self.assertRaises(cr.RequestError) as e:
+            self._create(email="ana@anastudio.com")
         self.assertEqual(e.exception.code, "CREATOR_ACCOUNT")
         with self.assertRaises(cr.RequestError) as e:
             self._create(username="nobody")
@@ -143,6 +149,18 @@ class CreatorRequestTests(unittest.TestCase):
         self.assertEqual(kind, "paid")
         self.assertTrue(note.startswith("Hi Alyssa, we're looking for 2-3 UGC videos"))
         self.assertEqual(cr.similar_count(self.conn, 1), 1)
+
+    def test_delivered_requests_show_in_the_brand_list_and_the_creator_bell(self):
+        out = self._create(note="Hi Alyssa, a box of our serum?")
+        self.assertEqual(cr.for_brand(self.conn, out["brand_id"]), [])  # not confirmed yet
+        cr.confirm(self.conn, out["token"], mailer=self.mail)
+        rows = cr.for_brand(self.conn, out["brand_id"])
+        self.assertEqual([(r["username"], r["status"]) for r in rows], [("alyssanicolee__", "sent")])
+        since = datetime.now(timezone.utc) - timedelta(days=1)
+        bell = cr.for_creator(self.conn, 1, since)
+        self.assertEqual(len(bell), 1)
+        href = cr.reply_href(bell[0], "Glossier")
+        self.assertTrue(href.startswith("mailto:sarah@glossier.com?subject=Re%3A%20your%20PR%20box"))
 
 
 if __name__ == "__main__":

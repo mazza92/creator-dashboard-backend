@@ -102,6 +102,15 @@ def build_items(conn, creator_id: int, now: Optional[datetime] = None) -> List[D
                       "text": f"{v.get('brand_name') or 'A brand'} viewed your portfolio" + (f" {n}×" if n > 1 else ""),
                       "sub": "A follow-up lands well now", "href": tracker_href(v.get("brand_id"))})
 
+    from services import creator_requests as cr
+    for r in cr.for_creator(conn, creator_id, since):
+        brand = r.get("brand_name") or r["email"].split("@")[-1]
+        gifted = r.get("collab_type") == cr.GIFTED
+        items.append({"id": f"request-{r['id']}", "kind": "brand_request", "icon": "request",
+                      "at": _aware(r["delivered_at"]),
+                      "text": f"{brand} wants to " + ("send you a free PR box" if gifted else "work with you on paid UGC"),
+                      "sub": f"\u201c{(r.get('note') or '')[:90]}\u201d Tap to reply", "href": cr.reply_href(r, brand)})
+
     sends: Dict[Any, Dict[str, Any]] = {}
     for r in _rows(conn, """SELECT brand_name, sent_at AS at, pitch_meta->>'origin' AS origin, pitch_meta->>'pay' AS pay
                             FROM polly_autopilot_queue WHERE creator_id = %s AND status = 'sent' AND sent_at >= %s""",

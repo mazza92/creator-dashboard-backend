@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import os
 import re
+from urllib.parse import quote
 import secrets
 from datetime import datetime, timedelta, timezone
 from html import escape
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from psycopg2.extras import RealDictCursor
 
@@ -124,6 +125,10 @@ def create(conn, *, username: str, email: str, collab_type: str, note: str, veri
     email = ws.clean_email(email)
     if not re.match(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$", email or "", re.I):
         raise RequestError("Add your work email.", "EMAIL", 400)
+    if ws.is_free_mail(email):  # Google sign-ins too: a personal Gmail is not a brand
+        raise RequestError("Use your brand's Google Workspace account, not a personal Gmail."
+                           if verified_by == "google" else "Use your brand's work email (like you@yourbrand.com).",
+                           "NOT_A_BRAND", 400)
     collab_type = collab_type if collab_type in TYPES else GIFTED
     note = " ".join(str(note or "").split())[:NOTE_MAX] or default_note(creator.get("first_name") or "", collab_type)
     if _sent_today(conn, email) >= PER_EMAIL_PER_DAY:
@@ -213,6 +218,43 @@ def deliver(conn, req: Dict[str, Any], mailer: Optional[Callable] = None,
     conn.commit()
 
 
+def for_brand(conn, brand_id: int, limit: int = 50) -> List[Dict[str, Any]]:
+    """The brand's own requests, newest first, for the workspace list (only ones they confirmed)."""
+    ensure_table(conn)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute("""SELECT r.id, r.collab_type, r.note, r.status, r.created_at, r.delivered_at, r.opportunity_id,
+                          c.username, u.first_name
+                   FROM creator_requests r JOIN creators c ON c.id = r.creator_id JOIN users u ON u.id = c.user_id
+                   WHERE r.brand_id = %s AND r.status = 'sent'
+                   ORDER BY COALESCE(r.delivered_at, r.created_at) DESC LIMIT %s""", (int(brand_id), int(limit)))
+    out = []
+    for r in cur.fetchall():
+        r = dict(r)
+        for k in ("created_at", "delivered_at"):
+            r[k] = r[k].isoformat() if r.get(k) else None
+        out.append(r)
+    return out
+
+
+def for_creator(conn, creator_id: int, since) -> List[Dict[str, Any]]:
+    """Delivered requests to this creator (the activity bell). Never raises: no table yet means none."""
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute("""SELECT r.id, r.collab_type, r.note, r.email, r.delivered_at, b.name AS brand_name
+                       FROM creator_requests r LEFT JOIN brands b ON b.id = r.brand_id
+                       WHERE r.creator_id = %s AND r.status = 'sent' AND r.delivered_at >= %s""",
+                    (int(creator_id), since))
+        return [dict(r) for r in cur.fetchall()]
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        return []
+
+
+def reply_href(req: Dict[str, Any], brand_name: str) -> str:
+    what = "your PR box" if req.get("collab_type") == GIFTED else "your UGC campaign"
+    return f"mailto:{req['email']}?subject={quote(f'Re: {what} ({brand_name} x Newcollab)')}"
+
+
 def link_campaign(conn, req_id: int, opportunity_id: int) -> None:
     conn.cursor().execute("UPDATE creator_requests SET opportunity_id = %s WHERE id = %s", (opportunity_id, req_id))
     conn.commit()
@@ -235,7 +277,8 @@ def similar_count(conn, creator_id: int) -> int:
 # ----- emails -----------------------------------------------------------------------------------------------------
 
 def _frontend() -> str:
-    return (os.getenv("FRONTEND_URL") or "https://app.newcollab.co").rstrip("/")
+    # The React app, not FRONTEND_URL: in prod that is the marketing site (newcollab.co), which 404s on /for-brands/confirm.
+    return (os.getenv("BRAND_APP_URL") or "https://app.newcollab.co").rstrip("/")
 
 
 def confirm_url(token: str) -> str:
