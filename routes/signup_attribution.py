@@ -14,8 +14,10 @@ from flask import Blueprint, jsonify, request, session
 
 signup_attribution_bp = Blueprint("signup_attribution", __name__)
 
+# referrer: the external site of the first visit (google.com, chatgpt.com...) or "direct"; cta / cta_page: our signup
+# button that led to signup (Dec 2026: internal buttons no longer carry utm_* tags).
 KEYS = ("utm_source", "utm_medium", "utm_campaign", "utm_id", "utm_content", "utm_term", "ttclid", "gclid",
-        "landing", "ref", "ts")
+        "landing", "ref", "ts", "referrer", "cta", "cta_page")
 _SAFE = re.compile(r"[^\w\-\.:/\s|+%=&?#@]")
 
 

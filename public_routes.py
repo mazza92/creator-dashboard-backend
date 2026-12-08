@@ -1383,6 +1383,24 @@ def cron_brand_descriptions():
         conn.close()
 
 
+@public_bp.route('/cron/indexnow', methods=['GET', 'POST'])
+def cron_indexnow():
+    """Daily: tell IndexNow (Bing, Copilot, ChatGPT search) about brand pages published or changed since the last run."""
+    from services.admin_auth import cron_request_ok
+    if not cron_request_ok():
+        return jsonify({'success': False, 'error': 'unauthorized'}), 401
+    from services.indexnow_daily import run
+    conn = get_db_connection()
+    try:
+        return jsonify({'success': True, **run(conn)})
+    except Exception as err:  # noqa: BLE001
+        conn.rollback()
+        print(f"[indexnow] cron failed: {type(err).__name__}: {err}")
+        return jsonify({'success': False, 'error': 'indexnow failed'}), 500
+    finally:
+        conn.close()
+
+
 @public_bp.route('/sitemap.xml', methods=['GET'])
 def get_sitemap():
     """

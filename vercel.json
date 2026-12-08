@@ -82,6 +82,10 @@
     {
       "path": "/api/public/cron/brand-descriptions",
       "schedule": "*/10 * * * *"
+    },
+    {
+      "path": "/api/public/cron/indexnow",
+      "schedule": "17 6 * * *"
     }
   ],
   "git": {
