@@ -628,6 +628,9 @@ def get_public_brands():
                 params.append(prefer_niches)
             params.extend([directory_shuffle_seed(), limit, offset])
 
+        # Sort in memory, not on disk (Dec 2026: this list was a top user of the database's disk IO budget).
+        # SET LOCAL lasts this transaction only.
+        cursor.execute("SET LOCAL work_mem = '16MB'")
         cursor.execute(query, params)
         brands = annotate_reply([dict(b) for b in cursor.fetchall()], reply_stats)
 

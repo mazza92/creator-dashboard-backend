@@ -6,12 +6,17 @@ Sources (distinct creators per brand, last 365 days):
 - creator_pipeline: pitches sent and replies logged outside Polly
 - brand_pr_applications: creators a brand picked from a gifted roster (ships / posted)
 
-One query, cached for CACHE_SECONDS. Anything that records an outcome calls invalidate() so the next ranking
-sees it: a brand that answers one creator moves up for similar creators within minutes.
+One query, shared by every server: the result is kept in thanos_signal_snapshot and recomputed at most every
+SNAPSHOT_SECONDS by whichever server gets there first (an advisory lock stops a stampede), with enough work_mem to
+sort in memory. Each server also keeps it in memory for CACHE_SECONDS. Before Dec 2026 every new serverless
+instance re-ran the query, which was the largest single user of the database's disk IO.
+A brand that answers one creator still moves up for similar creators within minutes.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -20,6 +25,8 @@ from typing import Dict, Tuple
 from services.thanos.model import Evidence
 
 CACHE_SECONDS = 120
+SNAPSHOT_SECONDS = 300
+SNAPSHOT_WORK_MEM = "32MB"
 LOOKBACK_DAYS = 365
 RECENT_DAYS = 14
 
@@ -150,6 +157,63 @@ def invalidate() -> None:
         _CACHE.pop("stats", None)
 
 
+def _shared_enabled() -> bool:
+    return os.getenv("THANOS_SHARED_SNAPSHOT", "1") != "0" and "PYTEST_CURRENT_TEST" not in os.environ
+
+
+def _default_snapshot_conn():
+    from pr_crm_routes import get_db_connection
+    return get_db_connection()
+
+
+def shared_rows(force: bool = False, connect=None):
+    """The signal rows from the shared snapshot, refreshed when older than SNAPSHOT_SECONDS. Runs on its own short
+    connection, so a caller's transaction is never committed or rolled back by it. None when unavailable."""
+    own = None
+    try:
+        own = (connect or _default_snapshot_conn)()
+        own.autocommit = False
+        cur = own.cursor()
+        cur.execute("""CREATE TABLE IF NOT EXISTS thanos_signal_snapshot (
+                         id INTEGER PRIMARY KEY, rows JSONB NOT NULL, computed_at TIMESTAMPTZ NOT NULL)""")
+        own.commit()
+        cur.execute("SELECT rows, EXTRACT(EPOCH FROM NOW() - computed_at) FROM thanos_signal_snapshot WHERE id = 1")
+        got = cur.fetchone()
+        stale = None
+        if got:
+            rows = got[0] if isinstance(got[0], list) else json.loads(got[0])
+            if not force and float(got[1]) < SNAPSHOT_SECONDS:
+                own.commit()
+                return rows
+            stale = rows
+        cur.execute("SELECT pg_try_advisory_xact_lock(hashtext('thanos_signal_snapshot'))")
+        if not cur.fetchone()[0]:
+            own.commit()
+            return stale  # another server is refreshing it right now
+        cur.execute(f"SET LOCAL work_mem = '{SNAPSHOT_WORK_MEM}'")
+        cur.execute(STATS_SQL)
+        fresh = [list(r) for r in cur.fetchall()]
+        cur.execute("""INSERT INTO thanos_signal_snapshot (id, rows, computed_at) VALUES (1, %s::jsonb, NOW())
+                       ON CONFLICT (id) DO UPDATE SET rows = EXCLUDED.rows, computed_at = EXCLUDED.computed_at""",
+                    (json.dumps(fresh, default=float),))
+        own.commit()
+        return fresh
+    except Exception as err:  # noqa: BLE001
+        print(f"[Thanos] shared snapshot skipped: {err}")
+        try:
+            if own:
+                own.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+    finally:
+        if own:
+            try:
+                own.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def load(conn, force: bool = False) -> Stats:
     """Never raises: with no data, every brand falls back to the global prior."""
     now = time.time()
@@ -157,12 +221,14 @@ def load(conn, force: bool = False) -> Stats:
         cached = _CACHE.get("stats")
         if cached and not force and now - cached.loaded_at < CACHE_SECONDS:
             return cached
-    from services.thanos.db import fetch
-    try:
-        rows = fetch(conn, STATS_SQL)
-    except Exception as err:  # noqa: BLE001  (no usable connection)
-        print(f"[Thanos] signals load failed, using priors: {err}")
-        rows = None
+    rows = shared_rows(force=force) if _shared_enabled() else None
+    if rows is None:
+        from services.thanos.db import fetch
+        try:
+            rows = fetch(conn, STATS_SQL)
+        except Exception as err:  # noqa: BLE001  (no usable connection)
+            print(f"[Thanos] signals load failed, using priors: {err}")
+            rows = None
     if rows is None:
         with _LOCK:
             return _CACHE.get("stats") or Stats(loaded_at=now)
