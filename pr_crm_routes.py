@@ -6885,6 +6885,14 @@ def get_creator_unlock_balance(creator_id, conn=None):
             conn.close()
         return None
 
+    # Brands unlocked so far (all tiers): the dashboard fires GA4 apply_submitted when it goes up in a session.
+    try:
+        cursor.execute('SELECT COUNT(*) AS n FROM brand_unlocks WHERE creator_id = %s', (creator_id,))
+        unlocked_total = int((cursor.fetchone() or {}).get('n') or 0)
+    except Exception:
+        conn.rollback()
+        unlocked_total = None
+
     # Pro = unlimited
     if creator.get('unlocks_tier') == 'pro' or creator.get('subscription_tier') == 'pro':
         cursor.close()
@@ -6893,6 +6901,7 @@ def get_creator_unlock_balance(creator_id, conn=None):
         from services.pro_trial import trial_days_left
         return {
             "tier": "pro",
+            "unlocked_total": unlocked_total,
             "remaining": None,  # unlimited
             "reset_at": None,
             "is_unlimited": True,
@@ -6920,7 +6929,8 @@ def get_creator_unlock_balance(creator_id, conn=None):
         "used": used,
         "limit": limit,
         "reset_at": unlocks_reset_at.isoformat() if unlocks_reset_at else None,
-        "is_unlimited": False
+        "is_unlimited": False,
+        "unlocked_total": unlocked_total,
     }
 
 
