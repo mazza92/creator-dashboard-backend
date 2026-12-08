@@ -78,6 +78,10 @@
     {
       "path": "/api/local/cron/enrich",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/public/cron/brand-descriptions",
+      "schedule": "*/10 * * * *"
     }
   ],
   "git": {

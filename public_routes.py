@@ -744,7 +744,11 @@ def get_public_brand_index():
             SELECT slug, brand_name, category, logo_url, description, hero_product,
                    target_audience, price_point, avg_product_value, collaboration_type,
                    regions, instagram_handle, tiktok_handle, application_method,
-                   product_types, niches, min_followers, updated_at
+                   product_types, niches, min_followers,
+                   -- The page's content date: published, enriched or rewritten. Not updated_at, which internal
+                   -- jobs bump (Dec 2026: a niche-tag backfill gave 2,726 pages the same lastmod overnight).
+                   GREATEST(created_at, published_at::timestamp, enriched_at,
+                            (to_jsonb(pr_brands) ->> 'description_rewritten_at')::timestamptz::timestamp) AS updated_at
             FROM pr_brands
             WHERE COALESCE(status, 'published') = 'published' AND slug IS NOT NULL
             ORDER BY LOWER(brand_name)
@@ -1359,6 +1363,24 @@ def get_categories():
     except Exception as e:
         print(f"Error fetching categories: {str(e)}")
         return jsonify({'error': 'Failed to fetch categories'}), 500
+
+
+@public_bp.route('/cron/brand-descriptions', methods=['GET', 'POST'])
+def cron_brand_descriptions():
+    """Every 10 minutes: rewrite a few thin brand descriptions from the brand's own website (grounded, checked)."""
+    from services.admin_auth import cron_request_ok
+    if not cron_request_ok():
+        return jsonify({'success': False, 'error': 'unauthorized'}), 401
+    from services.brand_description_rewrite import rewrite_batch
+    conn = get_db_connection()
+    try:
+        return jsonify({'success': True, **rewrite_batch(conn, limit=min(int(request.args.get('limit') or 12), 30))})
+    except Exception as err:  # noqa: BLE001
+        conn.rollback()
+        print(f"[brand-descriptions] cron failed: {type(err).__name__}: {err}")
+        return jsonify({'success': False, 'error': 'rewrite failed'}), 500
+    finally:
+        conn.close()
 
 
 @public_bp.route('/sitemap.xml', methods=['GET'])
