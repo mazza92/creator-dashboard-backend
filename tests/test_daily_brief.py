@@ -310,9 +310,13 @@ class BudgetTests(unittest.TestCase):
     def test_transactional_always_allowed(self):
         for h in (1, 20, 40, 60, 80, 100, 120):
             self.sent("niche_gifting", h)
-        for kind in ("trial_ending", "checkout_recovery", "renewal_note", "autopilot_paused", "founder_note"):
+        for kind in ("trial_ending", "checkout_recovery", "autopilot_paused", "founder_note"):
             self.assertEqual(self.check(kind), (True, "transactional"))
             self.assertEqual(self.check(kind, pro=False), (True, "transactional"))
+
+    def test_renewal_reminder_is_retired(self):
+        # Dec 2026: "your Pro renews on X" emails preceded most cancels; never sent again.
+        self.assertFalse(self.check("renewal_note")[0])
 
     def test_kit_view_keeps_its_pre_brief_rules(self):
         # Founder: don't change kit-view emails. Still an event email: no daily slot needed...

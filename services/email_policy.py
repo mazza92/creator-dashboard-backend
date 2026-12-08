@@ -30,12 +30,14 @@ from typing import Any, Dict, Optional, Tuple
 
 TRANSACTIONAL = {
     "checkout_recovery", "checkout_recovery_proof", "checkout_recovery_2", "trial_started", "trial_first_sent", "trial_ending", "trial_gmail",
-    "renewal_note", "autopilot_paused", "autopilot_gmail", "hooks_ready",
+    "autopilot_paused", "autopilot_gmail", "hooks_ready",
 }
 # waitlist_*: pending creators are mostly ones we won't approve; no marketing email until approved.
 # autopilot_headsup retired Nov 2026: one email per follow-up batch (33 in a month for one Pro member) repeated
 # the daily Polly line; the week's follow-ups now sit in the Monday report with one-tap "replied" buttons.
-RETIRED = {"pro_week", "nudge", "autopilot_drafts", "autopilot_week", "autopilot_headsup", "waitlist_1", "waitlist_2",
+# renewal_note retired Dec 2026: "your Pro renews on X" 1-6 days before the charge, with "did any brand reply?",
+# preceded a cancel for 27 of 48 recipients in 90 days. Pro value stays in the Monday report; Stripe sends receipts.
+RETIRED = {"renewal_note", "pro_week", "nudge", "autopilot_drafts", "autopilot_week", "autopilot_headsup", "waitlist_1", "waitlist_2",
            "waitlist_3"}
 # followup_ready: day 4 of a hand-sent pitch (free); timely, so it skips the one-a-day cap like other events.
 EVENT = {"kit_view", "new_brand_push", "reply_win", "followup_ready"}
