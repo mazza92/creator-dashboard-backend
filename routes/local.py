@@ -15,8 +15,7 @@ def _creator():
 
 def _ready(conn):
     from services import local_spots as ls
-    ls.ensure_schema(conn)
-    ls.ensure_pitch_log(conn)
+    ls.ensure_schema(conn)  # once per process, and only creates what's missing
 
 
 def _json_safe(data):

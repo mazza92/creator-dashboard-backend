@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 
 import psycopg2
@@ -69,6 +70,8 @@ class LocalSpotsTests(unittest.TestCase):
             pass
 
     def setUp(self):
+        ls._SCHEMA_READY = ls._PITCH_LOG_READY = False
+        ls._LOCALITY_CACHE.clear()
         self.conn = _conn()
         cur = self.conn.cursor()
         cur.execute("""DROP TABLE IF EXISTS local_spots, local_pitches, local_meta;
@@ -108,6 +111,7 @@ class LocalSpotsTests(unittest.TestCase):
         self.assertTrue(ls.summary(self.conn, p)["tour"])
         self.assertEqual(ls.city_suggestions(self.conn, "bro", "US"), [])  # 2 reachable: below what we promise
         ls.upsert_spots(self.conn, [spot(8)])
+        ls._LOCALITY_CACHE.clear()  # cached 10 minutes in production
         sug = ls.city_suggestions(self.conn, "bro", "US")
         self.assertEqual(sug[0]["city"], "Brooklyn")
         self.assertEqual(sug[0]["spots"], 3)  # reachable by email only (spot 3 has none yet, spot 4 is DM-only)
@@ -279,6 +283,8 @@ class SuggestionTests(unittest.TestCase):
         self.h = LocalSpotsTests("test_category_mapping")
         self.h.setUp()
         self.conn = self.h.conn
+        ls._LOCALITY_CACHE.clear()
+        self.addCleanup(ls._LOCALITY_CACHE.clear)
         ls.upsert_spots(self.conn, [spot(20 + i, locality="Williamsburg") for i in range(4)]
                         + [spot(30 + i, locality="Montréal", metro="toronto", country="CA", lat=43.65, lng=-79.38)
                            for i in range(3)])
@@ -305,3 +311,20 @@ class SuggestionTests(unittest.TestCase):
         self.assertIsNone(ls.nearest_place(self.conn, 34.05, -118.24))  # Los Angeles
         saved = ls.save_location(self.conn, 1, country="US", city="NYC")
         self.assertEqual((saved["metro"], saved["covered"]), ("new_york", True))
+
+
+class SchemaOnceTests(unittest.TestCase):
+    def test_setup_is_a_read_once_everything_exists(self):
+        LocalSpotsTests.setUpClass()
+        h = LocalSpotsTests("test_category_mapping")
+        h.setUp()
+        try:
+            self.assertTrue(ls.schema_ready(h.conn))
+            ls._SCHEMA_READY = False
+            with unittest.mock.patch.object(ls, "ensure_pitch_log") as ddl:
+                ls.ensure_schema(h.conn)
+            ddl.assert_not_called()  # the check only, no DDL
+            self.assertTrue(ls._SCHEMA_READY)
+        finally:
+            h.tearDown()
+            LocalSpotsTests.tearDownClass()

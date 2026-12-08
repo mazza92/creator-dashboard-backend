@@ -114,7 +114,30 @@ def miles(km: float) -> float:
 
 # ----- schema -----------------------------------------------------------------------------------------------------
 
+_SCHEMA_READY = False
+_NEEDED_COLUMNS = ("city", "city_lat", "city_lng", "local_metro", "local_tour_seen_at", "local_card_hidden_until",
+                   "local_notify")
+
+
+def schema_ready(conn) -> bool:
+    """Cheap read: are the tables and columns there? (DDL takes a lock on creators, so never run it per request.)"""
+    cur = conn.cursor()
+    cur.execute("""SELECT to_regclass('local_spots') IS NOT NULL AND to_regclass('local_pitches') IS NOT NULL,
+                          (SELECT COUNT(*) FROM information_schema.columns
+                           WHERE table_name = 'creators' AND column_name = ANY(%s))""", (list(_NEEDED_COLUMNS),))
+    tables, cols = cur.fetchone()
+    return bool(tables) and int(cols) == len(_NEEDED_COLUMNS)
+
+
 def ensure_schema(conn) -> None:
+    """Create what's missing, once per process; a no-op read once it all exists."""
+    global _SCHEMA_READY
+    if _SCHEMA_READY:
+        return
+    if schema_ready(conn):
+        conn.commit()
+        _SCHEMA_READY = True
+        return
     cur = conn.cursor()
     cur.execute("""
         CREATE TABLE IF NOT EXISTS local_spots (
@@ -152,6 +175,7 @@ def ensure_schema(conn) -> None:
         CREATE INDEX IF NOT EXISTS local_spots_geo ON local_spots (metro, lat, lng);
         CREATE INDEX IF NOT EXISTS local_spots_locality ON local_spots (lower(locality));
         CREATE INDEX IF NOT EXISTS local_spots_enrich ON local_spots (enriched_at) WHERE enriched_at IS NULL;
+        CREATE INDEX IF NOT EXISTS local_spots_latlng ON local_spots (lat, lng) WHERE NOT hidden;
         ALTER TABLE creators ADD COLUMN IF NOT EXISTS city TEXT;
         ALTER TABLE creators ADD COLUMN IF NOT EXISTS city_lat DOUBLE PRECISION;
         ALTER TABLE creators ADD COLUMN IF NOT EXISTS city_lng DOUBLE PRECISION;
@@ -161,6 +185,7 @@ def ensure_schema(conn) -> None:
         ALTER TABLE creators ADD COLUMN IF NOT EXISTS local_notify BOOLEAN;
     """)
     conn.commit()
+    ensure_pitch_log(conn)
 
 
 def upsert_spots(conn, rows: List[Dict[str, Any]]) -> int:
@@ -265,8 +290,23 @@ def _fold(text: str) -> str:
     return " ".join(t.lower().split())
 
 
+_LOCALITY_CACHE: Dict[str, Any] = {}
+LOCALITY_CACHE_SECONDS = 600
+
+
 def _locality_rows(conn, country: str = "") -> List[Dict[str, Any]]:
-    """Every locality with reachable spots: (locality, metro, country, spots, lat, lng). A few hundred rows."""
+    """Every locality with reachable spots: (locality, metro, country, spots, lat, lng). A few hundred rows, kept in
+    memory for 10 minutes: every keystroke in the city field reads it."""
+    import time
+    hit = _LOCALITY_CACHE.get(country or "")
+    if hit and time.time() - hit[0] < LOCALITY_CACHE_SECONDS:
+        return hit[1]
+    rows = _locality_rows_db(conn, country)
+    _LOCALITY_CACHE[country or ""] = (time.time(), rows)
+    return rows
+
+
+def _locality_rows_db(conn, country: str = "") -> List[Dict[str, Any]]:
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute("""SELECT locality, metro, MAX(country) AS country, COUNT(*) AS spots,
                           AVG(lat) AS lat, AVG(lng) AS lng
@@ -474,13 +514,20 @@ def allowance(conn, place: Dict[str, Any]) -> Dict[str, Any]:
     return {"pro": False, "free_left": max(0, FREE_LOCAL_PITCHES - used), "limit": FREE_LOCAL_PITCHES, "used": used}
 
 
+_PITCH_LOG_READY = False
+
+
 def ensure_pitch_log(conn) -> None:
+    global _PITCH_LOG_READY
+    if _PITCH_LOG_READY:
+        return
     cur = conn.cursor()
     cur.execute("""CREATE TABLE IF NOT EXISTS local_pitches (
                      id SERIAL PRIMARY KEY, creator_id INTEGER NOT NULL, spot_id INTEGER NOT NULL,
                      brand_id INTEGER, offer TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                      UNIQUE (creator_id, spot_id))""")
     conn.commit()
+    _PITCH_LOG_READY = True
 
 
 def record_pitch(conn, creator_id: int, spot: Dict[str, Any], brand_id: int, offer: str) -> bool:
