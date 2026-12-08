@@ -252,7 +252,7 @@ class CheckoutRecoveryTests(unittest.TestCase):
 
     def test_session_kwargs(self):
         kw = checkout_recovery_kwargs(now=1000)
-        self.assertEqual(kw["expires_at"], 1000 + 2 * 3600)
+        self.assertEqual(kw["expires_at"], 1000 + 3600)
         self.assertTrue(kw["after_expiration"]["recovery"]["enabled"])
         self.assertFalse(checkout_recovery_kwargs(promo_codes=False)["after_expiration"]["recovery"]["allow_promotion_codes"])
 

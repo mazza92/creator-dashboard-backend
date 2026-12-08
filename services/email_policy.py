@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
 TRANSACTIONAL = {
-    "checkout_recovery", "checkout_recovery_2", "trial_started", "trial_first_sent", "trial_ending", "trial_gmail",
+    "checkout_recovery", "checkout_recovery_proof", "checkout_recovery_2", "trial_started", "trial_first_sent", "trial_ending", "trial_gmail",
     "renewal_note", "autopilot_paused", "autopilot_gmail", "hooks_ready",
 }
 # waitlist_*: pending creators are mostly ones we won't approve; no marketing email until approved.

@@ -1157,7 +1157,7 @@ def run_alerts(conn, dry_run: bool = False, limit: int = 40, test_email: str = "
             except Exception:
                 pass
         from services.autopilot_health import email_autopilot_blocked
-        from services.checkout_recovery import email_second_recovery
+        from services.checkout_recovery import email_proof_recovery, email_second_recovery
         from services.founder_wins import email_founder_wins
         from services.new_brand_push import email_new_brand_pushes
         from services.pro_delivery_watch import email_founder_delivery
@@ -1172,7 +1172,7 @@ def run_alerts(conn, dry_run: bool = False, limit: int = 40, test_email: str = "
         # Order = priority under the one-email-a-day rule (services.email_policy): transactional first, then
         # news (a brand that matches them), then their own work and progress, then the offers. pro_week retired;
         # waitlist sequence off (Nov 6): pending creators are mostly ones we won't approve, so we don't email them.
-        for job in (email_trial_journey, email_autopilot_blocked, email_second_recovery, email_renewal_notes,
+        for job in (email_trial_journey, email_autopilot_blocked, email_proof_recovery, email_second_recovery, email_renewal_notes,
                     email_founder_wins, email_founder_delivery,
                     email_reply_wins, email_followups_ready, email_new_brand_pushes,
                     email_first_pitch, email_unsent_briefs, email_saved_brands, email_month_reports, email_monday_boards, email_weekly_digests,
