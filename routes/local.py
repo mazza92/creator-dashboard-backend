@@ -119,7 +119,7 @@ def post_card_hide(conn, creator_id):
 @_with_creator
 def get_spots(conn, creator_id):
     from services import local_spots as ls
-    place = ls.creator_place(conn, creator_id)
+    place = ls.resolve_place(conn, ls.creator_place(conn, creator_id))
 
     def num(key):
         try:

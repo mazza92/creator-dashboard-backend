@@ -667,9 +667,27 @@ def enrich_batch(conn, limit: int = 30, *, images: Optional[Callable] = None,
     return stats
 
 
+def resolve_place(conn, place: Dict[str, Any]) -> Dict[str, Any]:
+    """A city saved without coordinates (typed before the picker, or set on another screen, e.g. 'Jersey city'):
+    match it to a covered neighbourhood once, by each part of what they wrote, and remember it."""
+    if not place.get("city") or place.get("city_lat") is not None:
+        return place
+    for part in [p for p in str(place["city"]).split(",") if p.strip()]:
+        typed = _fold(part)
+        for s in city_suggestions(conn, typed, place.get("country") or "", limit=10):
+            if _fold(s["city"]) == typed or (ALIASES.get(typed) == s["metro"] and _fold(s["city"]) == _fold(s["area"])):
+                cur = conn.cursor()
+                cur.execute("UPDATE creators SET city_lat = %s, city_lng = %s, local_metro = %s WHERE id = %s",
+                            (s["lat"], s["lng"], s["metro"], place["id"]))
+                conn.commit()
+                return {**place, "city_lat": s["lat"], "city_lng": s["lng"], "local_metro": s["metro"]}
+    return place
+
+
 def summary(conn, place: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any]:
     """What the Matches page needs: whether to show the welcome tour, the local card and its preview."""
     now = now or datetime.now(timezone.utc)
+    place = resolve_place(conn, place)
     hidden_until = place.get("local_card_hidden_until")
     has_city = bool(place.get("city"))
     found = search(conn, place, limit=6, with_images_only=True) if place.get("city_lat") is not None else \

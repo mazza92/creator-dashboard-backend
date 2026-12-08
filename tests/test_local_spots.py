@@ -305,6 +305,14 @@ class SuggestionTests(unittest.TestCase):
         self.assertIn("Williamsburg", [p["city"] for p in popular])
         self.assertNotIn("Brooklyn", [p["city"] for p in popular])  # 2 reachable spots: below the 3 we promise
 
+    def test_a_city_saved_elsewhere_is_matched_once(self):
+        cur = self.conn.cursor()
+        cur.execute("UPDATE creators SET city = '12 Main St, williamsburg', country = 'US' WHERE id = 1")
+        self.conn.commit()
+        s = ls.summary(self.conn, ls.creator_place(self.conn, 1))
+        self.assertTrue(s["covered"])
+        self.assertEqual(ls.creator_place(self.conn, 1)["local_metro"], "new_york")
+
     def test_nearest_and_alias_save(self):
         near = ls.nearest_place(self.conn, 40.72, -73.96)
         self.assertEqual(near["city"], "Williamsburg")
