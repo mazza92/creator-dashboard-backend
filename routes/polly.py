@@ -1917,6 +1917,14 @@ def chat():
             f"msg={user_text[:80]!r} action={explicit_action} chip={chip_id or '-'}"
         )
 
+        # "Email the team" / "talk to a human": answer with how to reach the team, nothing else in this turn.
+        from services.polly_support import team_reply, wants_team
+        if not (chip_id or explicit_action or explicit_brand_id) and wants_team(user_text):
+            state.intent = "support"
+            state.final_say = team_reply(first)
+            timer.mark("brain")
+            return _finish_turn(state, state.final_say, "server", timer, chip_id)
+
         prior = _run_chip(state, explicit_action, chip_id, data)
         if state.auth_failed:
             return jsonify({"success": False, "error": "Not authenticated"}), 401
