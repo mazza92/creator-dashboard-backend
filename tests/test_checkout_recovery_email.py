@@ -15,9 +15,9 @@ class SecondEmailTests(unittest.TestCase):
         m = CR.second_email("Maya", "https://app/finish", "https://u", BRANDS, more=9)
         self.assertEqual(m["subject"], "Your pitches to Forme.Science and Anua are ready to go")  # no "(US)"
         html = m["html"]
-        for text in ("Hey Maya", "Lined up for your first run", "Forme.Science", "Gifts creators and runs creator content",
-                     "Centella skincare", "+ 9 more brands", "Every weekday morning", "Start my assistant",
-                     "Card declined last time?", "$19/mo", "one follow-up", "https://app/finish"):
+        for text in ("3 brands are waiting for your pitch", "Maya, your checkout didn't finish", "Forme.Science",
+                     "Gifts creators and runs creator content", "follows up once", "Start my assistant",
+                     "Card declined?", "$19/mo, cancel anytime", "https://app/finish"):
             self.assertIn(text, html)
         self.assertNotIn("Rhode", html)  # three cards at most
         self.assertNotIn("day 10", html)  # the default is one follow-up
@@ -27,9 +27,9 @@ class SecondEmailTests(unittest.TestCase):
     def test_no_brands_falls_back_to_the_steps(self):
         m = CR.second_email("", "https://app/finish", "", [], 0)
         self.assertEqual(m["subject"], "Still want Polly sending your pitches?")
-        self.assertIn("Hey there", m["html"])
-        self.assertNotIn("Lined up for your first run", m["html"])
-        self.assertIn("STEP 5", m["html"])
+        self.assertIn("Your assistant is ready", m["html"])
+        self.assertIn("Your checkout didn't finish", m["html"])
+        self.assertIn("Polly finds brands for you every morning", m["html"])
 
     def test_names_are_escaped(self):
         m = CR.second_email("<b>", "https://x", "", [{"brand": {"name": "A&B <i>"}, "why": "<script>"}], 0)
