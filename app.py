@@ -2994,6 +2994,37 @@ def onboarding_step1():
         return jsonify({'error': str(e)}), 500
 
 
+def _ig_manual_review_pass(handle, reason):
+    """Instagram scrape check is paused: let the handle through and leave it for manual review."""
+    handle = (handle or '').lstrip('@').strip()
+    app.logger.warning(f"[onboarding] IG check paused: @{handle} passed for manual review ({str(reason)[:160]})")
+    session['onboarding_quality'] = {
+        'handle': handle.lower(),
+        'platform': 'instagram',
+        'followers': 0,
+        'manual_review': True,
+    }
+    session.modified = True
+    return jsonify({
+        'success': True,
+        'profile': {'username': handle, 'platform': 'instagram', 'partial_scrape': True, 'manual_review': True},
+        'summary': {
+            'follower_count': 0,
+            'follower_display': '—',
+            'post_count': 0,
+            'engagement_rate': 0,
+            'niche': 'creator',
+            'aesthetic_descriptors': [],
+            'latest_post_days_ago': None,
+            'partial_scrape': True,
+            'inactive': False,
+            'manual_review': True,
+        },
+        'partial_scrape': True,
+        'manual_review': True,
+    })
+
+
 @app.route('/api/user/onboarding/scrape', methods=['POST', 'OPTIONS'])
 def onboarding_scrape():
     """
@@ -3061,6 +3092,8 @@ def onboarding_scrape():
 
         if not profile:
             app.logger.warning(f"⚠️ Scrape returned no data for @{handle}")
+            if platform == 'instagram':
+                return _ig_manual_review_pass(handle, 'no data')
             return jsonify(onboarding_scrape_user_error(
                 Exception(f"No {platform} data for @{handle}"), handle, platform
             )), 400
@@ -3069,6 +3102,8 @@ def onboarding_scrape():
         is_public = profile.get('is_public', True)
         if not is_public:
             app.logger.warning(f"🔒 Private profile detected: @{handle}")
+            if platform == 'instagram':
+                return _ig_manual_review_pass(handle, 'private')
             return jsonify(onboarding_scrape_user_error(
                 ValueError(f"Account @{handle} is private"), handle, platform
             )), 400
@@ -3081,6 +3116,8 @@ def onboarding_scrape():
         # Check if we got meaningful data (private profiles often return 0 posts)
         if post_count == 0 and follower_count == 0:
             app.logger.warning(f"⚠️ No data returned for @{handle} - likely private")
+            if platform == 'instagram':
+                return _ig_manual_review_pass(handle, 'no followers or posts')
             return jsonify(onboarding_scrape_user_error(
                 ValueError(f"Account @{handle} is private"), handle, platform
             )), 400
@@ -3161,6 +3198,8 @@ def onboarding_scrape():
     except (ValueError, InHouseScrapeError) as e:
         from services.onboarding_scrape_errors import onboarding_scrape_user_error
         app.logger.warning(f"⚠️ Validation error in onboarding scrape: {str(e)}")
+        if (locals().get('platform') or 'instagram') == 'instagram' and locals().get('handle'):
+            return _ig_manual_review_pass(locals().get('handle'), e)
         return jsonify(onboarding_scrape_user_error(
             e, locals().get('handle') or '', locals().get('platform') or 'instagram'
         )), 400
@@ -3168,6 +3207,8 @@ def onboarding_scrape():
     except Exception as e:
         from services.onboarding_scrape_errors import onboarding_scrape_user_error
         app.logger.error(f"🔥 Error in onboarding scrape: {str(e)}")
+        if (locals().get('platform') or 'instagram') == 'instagram' and locals().get('handle'):
+            return _ig_manual_review_pass(locals().get('handle'), e)
         return jsonify(onboarding_scrape_user_error(
             e, locals().get('handle') or '', locals().get('platform') or 'instagram'
         )), 400

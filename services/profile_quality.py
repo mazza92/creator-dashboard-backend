@@ -392,6 +392,9 @@ def resolve_verified_onboarding_followers(
         q_platform = (quality_session.get("platform") or "").strip().lower()
         q_followers = _as_int(quality_session.get("followers"))
         if q_platform == platform and q_handle == handle:
+            # Instagram check paused: the handle passes with whatever we know and a person reviews it.
+            if quality_session.get("manual_review"):
+                return max(q_followers, 0)
             candidates.append(q_followers)
 
     for count in candidates:
