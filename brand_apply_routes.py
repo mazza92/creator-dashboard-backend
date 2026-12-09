@@ -1293,6 +1293,23 @@ def brand_feed_seen():
         conn.close()
 
 
+@brand_apply_bp.route("/targets", methods=["GET"])
+def brand_targets_list():
+    """Brand ids the creator saved (Directory and Matches show them as saved after a reload)."""
+    creator_id = get_creator_id_from_session()
+    if not creator_id:
+        return jsonify({"success": False, "error": "Not authenticated"}), 401
+    from services.brand_feed import ensure_targets
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        ensure_targets(cur)
+        cur.execute("SELECT brand_id FROM creator_brand_targets WHERE creator_id = %s", (creator_id,))
+        return jsonify({"success": True, "ids": [int(r[0]) for r in cur.fetchall()]})
+    finally:
+        conn.close()
+
+
 @brand_apply_bp.route("/targets/<int:brand_id>", methods=["POST", "DELETE"])
 def brand_target(brand_id):
     """Save (POST) or drop (DELETE) a brand on the creator's targets. Autopilot pitches targets first."""
