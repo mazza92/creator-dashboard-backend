@@ -3095,6 +3095,16 @@ def _log_send_on_open(conn, creator_id, brand_id, brand_name=None):
     return True
 
 
+def _drawer_gmail(conn, creator_id):
+    try:
+        from services.polly_autopilot import gmail_connected_at
+        return bool(gmail_connected_at(conn, creator_id))
+    except Exception as err:  # noqa: BLE001
+        print(f"[Polly] pitch draft gmail check skipped: {err}")
+        conn.rollback()
+        return False
+
+
 def _brand_held(conn, creator_id, brand_id):
     """True when the brand already has this creator's credit (written or sent) before this draft."""
     from services.unlock_quota import brand_already_delivered, pending_send_ids
@@ -3211,6 +3221,38 @@ def pitch_draft():
         for key in ("tone", "angle"):
             if isinstance(body.get(key), str) and body[key]:
                 args[key] = body[key]
+        # Saved pitch / rewrite cap (services/drawer_pitch_cache): reopening a brand reuses what Polly wrote,
+        # a new tone / opening counts as a rewrite, at most REWRITES_PER_DAY per brand.
+        from services import drawer_pitch_cache as dpc
+        rewrite = dpc.is_rewrite(body)
+        plain = not body.get("preview") and not body.get("swap_out") and not body.get("confirm_cold")
+        if plain and rewrite and dpc.rewrites_today(notes, brand_id) >= dpc.REWRITES_PER_DAY:
+            hit = dpc.cached(notes, brand_id) or {}
+            _log_polly_event(creator_id, "drawer_rewrite_limit", {"brand_id": brand_id})
+            return jsonify(json_safe({
+                "success": True, "status": "rewrite_limit", "message": dpc.REWRITE_LIMIT_MESSAGE,
+                "pitch": hit.get("pitch"), "style": hit.get("style"), "balance": state.balance,
+                "gmail_connected": _drawer_gmail(conn, creator_id),
+            }))
+        if plain and not rewrite:
+            hit = dpc.cached(notes, brand_id)
+            if hit and ((state.balance or {}).get("is_unlimited") or _brand_held(conn, creator_id, brand_id)):
+                from services.polly import mark_draft_pending
+                from services.polly_tools import remember_outbox
+                cached_pitch = hit["pitch"]
+                state.notes = mark_draft_pending(state.notes, {"id": brand_id, "name": cached_pitch.get("brand_name")})
+                remember_outbox(state, cached_pitch, brand_id)
+                save_thread(conn, creator_id, thread.get("messages") or [], thread.get("suggested_brands") or [],
+                            notes=state.notes)
+                _log_polly_event(creator_id, "directory_pitch_drafted",
+                                 {"brand_id": brand_id, "status": "cached", "source": body.get("source")})
+                return jsonify(json_safe({
+                    "success": True, "status": "drafted", "cached": True, "pitch": cached_pitch,
+                    "paywall": False, "cold": False, "alternatives": [], "message": "",
+                    "gmail_connected": _drawer_gmail(conn, creator_id), "balance": state.balance,
+                    "style": hit.get("style") or _pitch_style(cached_pitch, notes), "swapped": None,
+                    "waiting": None, "verification_locked": False,
+                }))
         swapped = _drawer_swap(conn, creator_id, state, body.get("swap_out"))
         # Welcome tour: a preview only. A credit this draft took is given back right away, so the creator keeps all
         # their free pitches for brands they choose (Dec 2026: the welcome's preview held one as "written, not sent").
@@ -3219,18 +3261,16 @@ def pitch_draft():
         result = run_tool(state, "draft_pitch", args)
         if preview and not held_before and result.get("status") == "drafted":
             _release_preview(conn, creator_id, brand_id, state)
+        pitch = state.pitch if result.get("status") == "drafted" else None
+        if pitch and not preview:
+            dpc.remember(state.notes, brand_id, pitch, _pitch_style(pitch, notes))
+            if rewrite:
+                dpc.count_rewrite(state.notes, brand_id)
         save_thread(conn, creator_id, thread.get("messages") or [], thread.get("suggested_brands") or [],
                     notes=state.notes)
-        gmail = False
-        try:
-            from services.polly_autopilot import gmail_connected_at
-            gmail = bool(gmail_connected_at(conn, creator_id))
-        except Exception as err:  # noqa: BLE001
-            print(f"[Polly] pitch draft gmail check skipped: {err}")
-            conn.rollback()
+        gmail = _drawer_gmail(conn, creator_id)
         _log_polly_event(creator_id, "directory_pitch_drafted",
                          {"brand_id": brand_id, "status": result.get("status"), "source": body.get("source")})
-        pitch = state.pitch if result.get("status") == "drafted" else None
         return jsonify(json_safe({
             "success": bool(result.get("ok")),
             "status": result.get("status") or ("failed" if not result.get("ok") else ""),
