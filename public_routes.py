@@ -433,6 +433,8 @@ def get_public_brands():
         micro_friendly = str(request.args.get('micro_friendly') or '').lower() in ('1', 'true', 'yes')
         recruiting = str(request.args.get('recruiting') or '').lower() in ('1', 'true', 'yes')
         hot = str(request.args.get('hot') or '').lower() in ('1', 'true', 'yes')  # 🔥 running UGC ads (Meta crawl)
+        # rank=ugc (in-app Directory, Dec 2026): rank by UGC signals, open gift lists no longer lead the results.
+        rank_ugc = str(request.args.get('rank') or '').lower() == 'ugc'
         slug = request.args.get('slug')  # Exact slug match for fetching specific brand
         # Soft sort only (Discover): user-selected niches first — does not filter the feed
         prefer_niches = []
@@ -611,11 +613,16 @@ def get_public_brands():
             # Inside each tier the order rotates every few hours so the feed never looks frozen;
             # the seed is fixed within a window so pagination stays consistent.
             niche_order = "CASE WHEN LOWER(b.category) = ANY(%s) THEN 0 ELSE 1 END," if prefer_niches else ""
+            lead_order = (
+                "(b.source = 'meta_ads_library') DESC,"
+                if rank_ugc else
+                """COALESCE(roster_demand.spotlighted, 0) DESC,
+                    COALESCE(roster_demand.is_open, 0) DESC,
+                    (COALESCE(roster_demand.hunger, 0) > 0) DESC,"""
+            )
             query += f"""
                 ORDER BY
-                    COALESCE(roster_demand.spotlighted, 0) DESC,
-                    COALESCE(roster_demand.is_open, 0) DESC,
-                    (COALESCE(roster_demand.hunger, 0) > 0) DESC,
+                    {lead_order}
                     {reply_order}
                     {niche_order}
                     COALESCE(b.is_featured, FALSE) DESC,
