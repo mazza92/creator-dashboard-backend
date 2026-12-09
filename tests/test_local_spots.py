@@ -178,6 +178,26 @@ class LocalSpotsTests(unittest.TestCase):
         self.assertEqual((s1["image_url"], s1["contact_source"]), ("https://spot1.com/og.jpg", "open_data"))
         self.assertEqual(ls.enrich_batch(self.conn, images=images, email_finder=lambda u: "")["enriched"], 0)
 
+    def test_a_hanging_site_no_longer_blocks_the_batch(self):
+        import threading
+        release = threading.Event()
+
+        def images(url):
+            if "spot2" in url:
+                release.wait(5)  # never finishes inside the budget
+            return {"logo_url": f"{url}/logo.png", "cover_image_url": f"{url}/og.jpg"}
+        try:
+            out = ls.enrich_batch(self.conn, limit=10, images=images, email_finder=lambda url: "", workers=4,
+                                  budget=0.5)
+        finally:
+            release.set()
+        self.assertEqual((out["enriched"], out["timed_out"]), (4, 1))
+        s2, s1 = ls.load_spot(self.conn, 2), ls.load_spot(self.conn, 1)
+        self.assertIsNotNone(s2["enriched_at"])  # marked, so the next run moves on
+        self.assertIsNone(s2["image_url"])
+        self.assertEqual(s1["image_url"], "https://spot1.com/og.jpg")
+        self.assertEqual(ls.enrich_batch(self.conn, images=images, email_finder=lambda u: "")["enriched"], 0)
+
     def test_bundle_loads_once_per_version(self):
         with tempfile.NamedTemporaryFile(suffix=".jsonl.gz", delete=False) as fh:
             fh.write(gzip.compress("\n".join(json.dumps(spot(i)) for i in (10, 11)).encode()))

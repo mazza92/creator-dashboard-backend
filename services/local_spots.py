@@ -637,10 +637,18 @@ def enrich_one(spot: Dict[str, Any], *, images: Optional[Callable] = None,
     return out
 
 
+ENRICH_BUDGET = 150  # seconds per batch: the cron is killed at 300s
+
+
 def enrich_batch(conn, limit: int = 30, *, images: Optional[Callable] = None,
-                 email_finder: Optional[Callable] = None, workers: int = 8) -> Dict[str, int]:
-    """Next spots to enrich: metros with the most creators first, spots with a website, best data first."""
-    from concurrent.futures import ThreadPoolExecutor
+                 email_finder: Optional[Callable] = None, workers: int = 8,
+                 budget: float = ENRICH_BUDGET) -> Dict[str, int]:
+    """Next spots to enrich: metros with the most creators first, spots with a website, best data first.
+
+    Dec 2026: one site that never finished loading held the whole batch, so every run hit the 300s limit, saved
+    nothing and picked the same spots again (12k stuck for 11 hours). Now the batch has a time budget: what finished
+    is saved, and a spot still loading is marked timed out (no photo, kept in search) so it stops blocking."""
+    from concurrent.futures import ThreadPoolExecutor, wait
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute("""SELECT s.* FROM local_spots s
                    LEFT JOIN (SELECT local_metro, COUNT(*) AS n FROM creators WHERE local_metro IS NOT NULL
@@ -649,13 +657,22 @@ def enrich_batch(conn, limit: int = 30, *, images: Optional[Callable] = None,
                    ORDER BY COALESCE(d.n, 0) DESC, (s.email IS NOT NULL) DESC, s.confidence DESC NULLS LAST
                    LIMIT %s""", (int(limit),))
     spots = [dict(r) for r in cur.fetchall()]
+    stats = {"enriched": 0, "with_image": 0, "with_email": 0, "timed_out": 0}
     if not spots:
-        return {"enriched": 0, "with_image": 0, "with_email": 0}
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        results = list(pool.map(lambda s: enrich_one(s, images=images, email_finder=email_finder), spots))
+        return stats
+    pool = ThreadPoolExecutor(max_workers=max(1, workers))
+    futures = {pool.submit(enrich_one, s, images=images, email_finder=email_finder): s for s in spots}
+    done, _ = wait(futures, timeout=budget)
+    pool.shutdown(wait=False, cancel_futures=True)
     up = conn.cursor()
-    stats = {"enriched": 0, "with_image": 0, "with_email": 0}
-    for spot, res in zip(spots, results):
+    for fut, spot in futures.items():
+        if fut in done:
+            res = fut.result()
+        else:
+            stats["timed_out"] += 1
+            email = (spot.get("email") or "").lower() or None
+            res = {"logo_url": None, "image_url": None, "contact_email": email,
+                   "contact_source": "open_data" if email else "timeout"}
         up.execute("""UPDATE local_spots SET logo_url = %s, image_url = %s,
                              contact_email = COALESCE(%s, contact_email), contact_source = COALESCE(%s, contact_source),
                              enriched_at = NOW(), updated_at = NOW() WHERE id = %s""",
