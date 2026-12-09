@@ -8,13 +8,13 @@ class _Stop(Exception):
     pass
 
 
-def _order_by(query_string):
+def _order_by(query_string, with_params=False):
     seen = []
 
     class Cur:
         def execute(self, q, p=None):
             if 'FROM pr_brands b' in q and 'ORDER BY' in q:
-                seen.append(q)
+                seen.append((q, p))
                 raise _Stop()
 
         def fetchall(self):
@@ -45,7 +45,9 @@ def _order_by(query_string):
          patch.object(pr, 'reply_evidence', return_value=({}, {'replies': [], 'cold': []}), create=True):
         m.app.test_client().get('/api/public/brands?limit=5' + query_string)
     assert seen, 'brands query not run'
-    return seen[0].rsplit('ORDER BY', 1)[1]
+    if with_params:
+        return seen[0]
+    return seen[0][0].rsplit('ORDER BY', 1)[1]
 
 
 def test_rank_ugc_leads_with_ugc_ads_not_gift_lists():
@@ -57,3 +59,9 @@ def test_rank_ugc_leads_with_ugc_ads_not_gift_lists():
 def test_default_order_unchanged_for_public_site():
     order = _order_by('')
     assert order.strip().startswith('COALESCE(roster_demand.spotlighted, 0) DESC')
+
+
+def test_ids_filter_limits_to_saved_brands():
+    q, params = _order_by('&rank=ugc&ids=12,7,x,30', with_params=True)
+    assert 'b.id = ANY(%s)' in q
+    assert [12, 7, 30] in params

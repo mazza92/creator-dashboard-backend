@@ -435,6 +435,8 @@ def get_public_brands():
         hot = str(request.args.get('hot') or '').lower() in ('1', 'true', 'yes')  # 🔥 running UGC ads (Meta crawl)
         # rank=ugc (in-app Directory, Dec 2026): rank by UGC signals, open gift lists no longer lead the results.
         rank_ugc = str(request.args.get('rank') or '').lower() == 'ugc'
+        # ids=1,2,3: only these brands (the Directory's "Saved" filter). Public data only, at most 200 ids.
+        only_ids = [int(x) for x in str(request.args.get('ids') or '').split(',') if x.strip().isdigit()][:200]
         slug = request.args.get('slug')  # Exact slug match for fetching specific brand
         # Soft sort only (Discover): user-selected niches first — does not filter the feed
         prefer_niches = []
@@ -566,6 +568,10 @@ def get_public_brands():
         if hot:
             query += " AND b.source = 'meta_ads_library'"
 
+        if only_ids:
+            query += " AND b.id = ANY(%s)"
+            params.append(only_ids)
+
         if recruiting:
             # Open gift lists still taking applicants: listing not closed and
             # list under 15 creators. Matches the Directory filter to the desk.
@@ -681,6 +687,10 @@ def get_public_brands():
 
         if hot:
             count_query += " AND source = 'meta_ads_library'"
+
+        if only_ids:
+            count_query += " AND id = ANY(%s)"
+            count_params.append(only_ids)
 
         if recruiting:
             count_query += """
