@@ -231,7 +231,7 @@ def _status_payload(conn, creator_id, is_pro):
         "max_followups": len(FOLLOWUP_GAPS),
         "targeting": _targeting(conn, creator_id) if is_pro else None,
         "pitch_prefs": _pitch_prefs(conn, creator_id) if is_pro else None,
-        "month": counts,
+        "month": {k: v for k, v in counts.items() if k != "replied"},  # no reply counts shown (Dec 2026)
         "next_batch": batch_size(counts, target),
         "items": list_items(conn, creator_id),
         "setup": _setup_state(conn, creator_id) if is_pro else None,

@@ -62,7 +62,7 @@ def test_brand_picks_come_from_thanos():
 
     cur = mock.MagicMock()
     cur.fetchall.side_effect = [[{"brand_id": 5}], [{"id": 2}]]  # unlocked brands, then brands that pay
-    cards = [{"id": 1, "brand_name": "Glowly", "reply_band": "high", "reply_reason": "3 creators your size heard back",
+    cards = [{"id": 1, "brand_name": "Glowly", "reply_band": "high", "reply_reason": "Works with creators like you",
               "thanos_level": 0},
              {"id": 2, "brand_name": "Payco", "reply_band": "new", "thanos_level": 0}]
     with mock.patch("services.thanos.rank", return_value=Ranking(brands=cards)) as rank:
@@ -70,7 +70,7 @@ def test_brand_picks_come_from_thanos():
     args, kwargs = rank.call_args
     assert args[1] == 7 and kwargs["surface"] == "checkin" and kwargs["n"] == 2 and kwargs["exclude_ids"] == [5]
     assert [p["id"] for p in picks] == [1, 2]
-    assert (picks[0]["badge"], picks[0]["line"]) == ("REPLIES", "3 creators your size heard back")
+    assert (picks[0]["badge"], picks[0]["line"]) == ("ACTIVE", "Works with creators like you")
     assert picks[1]["badge"] == "GIFTS + PAYS"
 
 

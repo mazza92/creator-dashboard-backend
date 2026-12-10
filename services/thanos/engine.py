@@ -286,12 +286,11 @@ def _region_ok(brand: Dict[str, Any], prof: CreatorProfile) -> Optional[bool]:
 def _reason(brand: Dict[str, Any], score: M.Score, ev: M.Evidence, band_ev: M.Evidence, prof: CreatorProfile) -> str:
     if score.reasons.get("recruiting"):
         return "Recruiting creators right now"
-    heard = int(band_ev.positive + band_ev.selected)
-    if heard:
-        return f"{heard} creator{'s' if heard != 1 else ''} your size heard back"
-    heard = int(ev.positive + ev.selected)
-    if heard:
-        return f"{heard} creator{'s' if heard != 1 else ''} heard back"
+    # Dec 2026: creator-facing wording never counts replies. The evidence still drives the score.
+    if band_ev.positive + band_ev.selected:
+        return "Works with creators like you"
+    if ev.positive + ev.selected:
+        return "Active with creators recently"
     if ev.kit_opens:
         return f"Opened {int(ev.kit_opens)} creator kit{'s' if ev.kit_opens != 1 else ''}"
     if score.reasons.get("gifting"):

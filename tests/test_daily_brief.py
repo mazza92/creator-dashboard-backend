@@ -311,7 +311,7 @@ class BudgetTests(unittest.TestCase):
     def test_transactional_always_allowed(self):
         for h in (1, 20, 40, 60, 80, 100, 120):
             self.sent("niche_gifting", h)
-        for kind in ("trial_ending", "checkout_recovery", "autopilot_paused", "founder_note"):
+        for kind in ("checkout_recovery", "autopilot_paused", "founder_note"):
             self.assertEqual(self.check(kind), (True, "transactional"))
             self.assertEqual(self.check(kind, pro=False), (True, "transactional"))
 

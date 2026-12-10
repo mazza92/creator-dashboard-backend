@@ -533,7 +533,7 @@ def compute_pr_ready_score(
             "why_blocks": (
                 "Brands hire creators who show strategic thinking, not just execution. "
                 "A 30-second concept clip attached to your pitch outperforms "
-                '"here\'s my portfolio" by 3–5× on reply rate. Most creators never do this.'
+                '"here\'s my portfolio". Most creators never do this.'
             ),
             "fix_steps": (
                 "1) Pick one target brand from For You. "

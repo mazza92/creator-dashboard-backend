@@ -58,7 +58,7 @@ CET_COUNTRIES = ("AT", "BE", "HR", "CZ", "DK", "FR", "DE", "HU", "IT", "LU", "MT
 MONEY_STAGES = ("negotiating",)
 ACTION_BUTTON = {
     "answer": "Reply", "address": "Send address", "date": "Set the date", "post": "Mark posted",
-    "ad_usage": "Ask about ads", "replied": "Log their reply",
+    "ad_usage": "Ask about ads", "replied": "Answer them",
 }
 
 _READY = False

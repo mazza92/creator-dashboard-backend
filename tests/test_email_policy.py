@@ -95,7 +95,7 @@ class EmailPolicyTests(unittest.TestCase):
         for k in ("polly_brief", "kit_view", "polly_intro"):
             self.sent(k, 2)
         self.assertEqual(self.check("checkout_recovery"), (True, "transactional"))
-        self.assertEqual(self.check("trial_ending", pro=True), (True, "transactional"))
+        self.assertEqual(self.check("trial_ending", pro=True), (False, "retired"))  # Dec 2026: retired
 
     def test_recipient_applies_the_rulebook(self):
         from unittest import mock

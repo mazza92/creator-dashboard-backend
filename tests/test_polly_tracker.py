@@ -185,9 +185,10 @@ class LifecycleIntentTests(unittest.TestCase):
             "due_soon": [],
         }, first_name="Mahery")
         self.assertIsNotNone(brief)
-        self.assertIn("Got any reply from **CertaPet**", brief["summary"])
+        self.assertIn("Your pitch to **CertaPet** is out", brief["summary"])
         self.assertEqual(brief["chips"][0]["id"], "checkin_quiet")
-        self.assertEqual(brief["chips"][0]["label"], "Still quiet")
+        self.assertEqual(brief["chips"][0]["label"], "Keep the follow-up on")
+        self.assertNotIn("checkin_replied", [c["id"] for c in brief["chips"]])
 
     def test_portfolio_view_alert_copy(self):
         from services.polly_tracker import portfolio_view_alert

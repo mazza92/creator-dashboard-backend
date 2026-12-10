@@ -239,8 +239,6 @@ def career_from_counts(
         "month": {
             "pitches": c["pitched_month"],
             "pitches_goal": goal["pitches"],
-            "replies": c["replies_month"],
-            "replies_goal": goal["replies"],
             "posts": c["posted_month"],
             "posts_goal": goal["posts"],
             "kit_views": c["kit_views_month"],
@@ -283,9 +281,9 @@ def career_context(career: Optional[Dict[str, Any]]) -> str:
         "Career ladder (gifted -> paid UGC):\n"
         f"- Stage {career.get('stage_index', 0) + 1} of {len(STAGES)}: {career.get('stage_label')}.\n"
         f"- This month: {m.get('pitches', 0)}/{m.get('pitches_goal', 0)} pitches sent, "
-        f"{m.get('replies', 0)}/{m.get('replies_goal', 0)} replies, {m.get('posts', 0)} posted collabs, "
+        f"{m.get('posts', 0)} posted collabs, "
         f"{m.get('kit_views', 0)} kit views.\n"
-        f"- All time: {t.get('pitched', 0)} pitched, {t.get('replies', 0)} replies, "
+        f"- All time: {t.get('pitched', 0)} pitched, "
         f"{t.get('posted', 0)} posted collabs, {t.get('paid', 0)} paid deals.\n"
         f"- Next step: {(career.get('next') or {}).get('label')}. Steer toward it when it fits."
     )
@@ -332,15 +330,14 @@ def month_report_lines(last: Dict[str, int], is_pro: bool, cap: Optional[int] = 
         return []
     lines = [
         f"Last month: **{_plural(last['pitched'], 'pitch')}** sent, "
-        f"**{_plural(last['kit_views'], 'kit view')}**, **{_plural(last['replies'], 'reply')}**"
+        f"**{_plural(last['kit_views'], 'kit view')}**"
         + (f", **{_plural(last['posted'], 'posted collab')}**" if last["posted"] else "")
         + (f", **{_plural(last['paid'], 'paid deal')}**" if last["paid"] else "")
         + "."
     ]
-    if last["replies"] and last["pitched"]:
-        lines.append(f"That's {last['replies']} in {last['pitched']} brands answering. Pitching works for you.")
-    elif last["kit_views"] and not last["replies"]:
-        lines.append("Brands looked but didn't answer. The day-4 follow-up is where those turn into replies.")
+    # Dec 2026: no reply counts. We report the outreach work and kit opens, never how many brands answered.
+    if last["kit_views"]:
+        lines.append("Brands opened your kit. The day-4 follow-up keeps you on their mind.")
     if not is_pro and cap and last["pitched"] >= cap and matched_left > 0:
         lines.append(
             f"🔒 You hit your {cap} free pitches. {_plural(matched_left, 'more brand')} matched you "
@@ -364,7 +361,7 @@ def month_plan_message(first: str, career: Dict[str, Any], last: Dict[str, int],
     if is_pro:
         parts = [f"{hello}. I'll keep pitching for you."] + report + [
             "Every week I pitch brands that fit you and follow up on day 4 and 10. "
-            "Replies land in your inbox, nothing for you to do."
+            "There's nothing for you to do."
         ]
         brands = []
     else:
@@ -439,7 +436,7 @@ def away_brief_message(items: Dict[str, Any], career: Optional[Dict[str, Any]] =
         if ready:
             lines.append(
                 f"👀 **{name}** opened your kit. Good sign. Give them until "
-                f"**{ready.strftime('%A')}** to reply, then I'll have the follow-up ready."
+                f"**{ready.strftime('%A')}** to look it over, then I'll have the follow-up ready."
             )
             continue
         lines.append(f"👀 **{name}** opened your kit. Follow up while you're on their mind.")
@@ -489,9 +486,6 @@ def away_activity_message(activity: Dict[str, Any], career: Optional[Dict[str, A
         elif item["type"] == "todo_draft" and item.get("brand_id"):
             item["chip"] = send_draft_chip({"brand_id": item["brand_id"], "brand_name": name})
             item["chip"]["label"] = "Open pitch"
-        elif item["type"] == "kit_view" and item.get("brand_id"):
-            item["chip"] = {"id": "checkin_replied", "label": "I heard back", "action": "task_act",
-                            "brand_id": item["brand_id"], "brand_name": name}
     month = (career or {}).get("month") or {}
     return {
         "role": "assistant",

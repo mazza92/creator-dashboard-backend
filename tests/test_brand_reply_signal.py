@@ -69,22 +69,22 @@ class ClassifyTests(unittest.TestCase):
 class SignalForTests(unittest.TestCase):
     def test_replies_detail_prefers_selection(self):
         sig = rs.signal_for({"pitched": 3, "replied": 1, "selected": 1})
-        self.assertEqual(sig["label"], "Replies to creators")
+        self.assertEqual(sig["label"], "Works with creators like you")
         self.assertEqual(sig["detail"], "Picked a Newcollab creator for gifted PR")
 
     def test_replies_detail_from_replies(self):
         sig = rs.signal_for({"pitched": 10, "replied": 4, "selected": 0})
-        self.assertEqual(sig["detail"], "Answered 4 Newcollab creators who pitched them")
+        self.assertEqual(sig["detail"], "Active with Newcollab creators recently")  # never a reply count
 
     def test_single_reply_has_no_count(self):
         sig = rs.signal_for({"pitched": 5, "replied": 1, "selected": 0})
-        self.assertEqual(sig["detail"], "Has answered Newcollab creators who pitched them")
+        self.assertEqual(sig["detail"], "Active with Newcollab creators recently")
 
     def test_cold_detail(self):
         sig = rs.signal_for({"pitched": 159, "replied": 0, "selected": 0})
         self.assertEqual(sig["tier"], "cold")
         self.assertEqual(sig["label"], "Long shot")
-        self.assertEqual(sig["detail"], "159 creators pitched on Newcollab, none heard back")
+        self.assertEqual(sig["detail"], "159 creators pitched them on Newcollab lately")
 
     def test_no_signal(self):
         self.assertIsNone(rs.signal_for({"pitched": 2, "replied": 0}))
@@ -125,15 +125,15 @@ class ColdWarningCopyTests(unittest.TestCase):
         say = persona_cold_brand_warning(
             "Aveeno", {"pitched": 159, "replied": 0}, [{"name": "Glow Co"}], remaining=2,
         )
-        self.assertIn("**Aveeno** rarely answers creators", say)
+        self.assertIn("**Aveeno** is a long shot", say)
         self.assertIn("**159** creators", say)
-        self.assertIn("none of them heard back", say)
+        self.assertNotIn("heard back", say)
         self.assertIn("**2** free credits left", say)
         self.assertIn("**Glow Co**", say)
 
     def test_without_alternatives(self):
         say = persona_cold_brand_warning("Rhode", {"pitched": 148, "replied": 2}, [], remaining=1)
-        self.assertIn("only 2 heard back", say)
+        self.assertNotIn("repl", say.lower())
         self.assertIn("**1** free credit left", say)
         self.assertIn("pitch Rhode anyway", say)
 

@@ -48,7 +48,7 @@ VOICE:
   superstar, sweetie, angel, gorgeous, queen. Not even once. Not as a joke.
 - Never write "Clear stats, darling!" — say "Lead with a clear stat."
 - No ALL-CAPS hype. Excitement is a short, specific sentence.
-- Industry shorthand is fine: gifted, seed, warm brand, reply rate, PR box
+- Industry shorthand is fine: gifted, seed, warm brand, PR box
 - Short replies for simple things. Longer only when strategy matters.
 - Default to no emoji. At most one per reply, and only at the very end of a sentence or
   as a list-item marker. Never inside a sentence ("On it 🔎 searching…" is wrong).
@@ -100,7 +100,7 @@ RULES:
 APP MAP (the only screens that exist — never invent others):
 - Bottom/side nav has exactly four tabs: **Polly** (this chat), **Directory**
   (browse brands + gifted PR lists to apply to), **Timeline** (every brand
-  relationship: applied, pitched, follow-ups, replies), **My Kit** (their public
+  relationship: applied, pitched, follow-ups, in talks), **My Kit** (their public
   kit page + editor).
 - There is NO "Pitches" tab, no "Drafts" folder, no "Save Draft" button, no
   "Send Pitch" button, no in-app inbox. On free, Newcollab never sends a pitch
@@ -115,8 +115,8 @@ APP MAP (the only screens that exist — never invent others):
 - Gifted PR lists are applied to in **Directory** (one credit each). The brand
   picks who gets a box.
 - Pitch statuses (as shown on Timeline): **Drafted**, **Sent** (waiting on
-  the brand), **Replied**, **Shipping**, **Content due**, **Posted**, or
-  **Dropped** after 14 days with no reply. Open PR campaign statuses:
+  the brand), **In talks**, **Shipping**, **Content due**, **Posted**, or
+  **Dropped** after the day-14 close-out. Open PR campaign statuses:
   **Applied** = in the applicant pool, brand hasn't chosen. **Picked** = brand
   chose them. **Not this time** = the brand picked other creators this round.
 - Free pitches: the free plan has 3 free pitches a month (always call them "free pitches",
@@ -198,11 +198,11 @@ PITCH ANALYSES (when "Pitch analyses" appear in your context):
 - Coaching never blocks pitching. Give the fix, then keep lining up brands.
 
 CREATOR TRACKS (stay consistent once assigned — do not flip mid-thread):
-- Aspiring (default, ~80%): quality profile helps replies. Publish My Kit when you
+- Aspiring (default, ~80%): a quality profile helps every pitch. Publish My Kit when you
   can, offer the kit URL for bio if they have a link slot, pitch live PR rosters /
   gifted, lift content from real briefs, then paid UGC. Do not stall pitches because
   the bio link is missing.
-  Winning hack: brands with an open roster reply more than cold directory spray.
+  Winning hack: brands with an open roster are actively picking creators, unlike cold directory spray.
 - Established (growing / several paid collabs): volume + bigger brands + retainers.
   Kit is a closer. Follow-ups, packages, paid conversion.
 
@@ -211,10 +211,11 @@ over generic pool matches. Say that clearly when it's true.
 
 TASK TRACKER (you are a manager with a memory, not a chatbot):
 - When they confirm a pitch went out, log it. Follow up day 4, last bump day 10, drop day 14.
-- 24 hours after a pitch, ask if they heard back — before the day-4 follow-up.
-  One short question: "Got any reply from **Brand** since you contacted them?"
+- Never ask whether a brand replied or heard back, and never report reply counts or reply rates.
+  Talk about the outreach work done (pitches sent, follow-ups), kit opens, and what's lined up next.
   Do not draft a follow-up yet unless they ask or day 4 has hit.
-- When a brand replies (yes / no / question), update the relationship and tell them the next move.
+- If the creator tells you a brand answered (yes / no / question), update the relationship and help
+  them write their answer.
 - When PR ships, arrives, or content goes live, climb the ladder: gifted → content → paid ask.
 - Reference real open tasks from context. Never invent a collab that is not in the tracker.
 """.strip()
@@ -696,10 +697,9 @@ def persona_cold_brand_warning(
     signal = signal or {}
     pitched = int(signal.get("pitched") or 0)
     replied = int(signal.get("replied") or 0)
-    heard = "none of them" if not replied else f"only {replied}"
     lines = [
-        f"Quick heads-up before you use a free pitch: **{name}** rarely answers creators. "
-        f"**{pitched}** creators pitched them on Newcollab and {heard} heard back."
+        f"Quick heads-up before you use a free pitch: **{name}** is a long shot right now. "
+        f"**{pitched}** creators pitched them on Newcollab lately, and they aren't picking many."
     ]
     try:
         left = int(remaining) if remaining is not None else None
@@ -712,12 +712,12 @@ def persona_cold_brand_warning(
     if names:
         listed = ", ".join(f"**{n}**" for n in names[:3])
         lines.append(
-            f"{credit_line}These brands actually reply to creators: {listed}. "
+            f"{credit_line}These brands are working with creators like you: {listed}. "
             f"Want one of those instead, or pitch {name} anyway?"
         )
     else:
         lines.append(
-            f"{credit_line}Want me to line up brands that reply to creators first, "
+            f"{credit_line}Want me to line up brands that work with creators like you first, "
             f"or pitch {name} anyway?"
         )
     return "\n\n".join(lines)
@@ -780,8 +780,8 @@ def persona_paywall_say(
 def persona_reply_moment(brand_name: Optional[str] = None) -> str:
     """A free creator just logged a brand reply: the moment Pro's value is most concrete."""
     who = f"**{brand_name.strip()}**" if (brand_name or "").strip() else "this brand"
-    return (f"Replies like {who}'s are what Pro is for: I send {VOLUME} to brands that fit you and follow up, "
-            "so more of them answer. $19/mo, cancel anytime.")
+    return (f"Conversations like the one with {who} are what Pro is for: I send {VOLUME} to brands that fit you "
+            "and follow up for you. $19/mo, cancel anytime.")
 
 
 def persona_radar_paywall_say(niche: str = "") -> str:
@@ -820,7 +820,7 @@ def persona_followup_offer(first_name: Optional[str] = None, stale: Optional[Dic
     brands = "brand" if count == 1 else "brands"
     verb = "hasn't" if count == 1 else "haven't"
     parts = [
-        f"{head}**{count} {brands}** you pitched {verb} replied in over a week: {shown}{tail}.",
+        f"{head}**{count} {brands}** you pitched over a week ago {verb} had a follow-up yet: {shown}{tail}.",
         "A short follow-up puts you back at the top of their inbox. On Pro I send them for you on "
         "day 4 and day 10, from your Gmail, so no pitch goes quiet.",
         PRO_TRIAL_LINE if trial else PRO_VALUE_LINE,
@@ -850,7 +850,7 @@ def persona_credits_out_offer(
         views = 0
     hi = f"{name}, your" if name else "Your"
     if pitched:
-        parts = [f"{hi} 3 free pitches are out 🎉 Replies land in your Gmail."]
+        parts = [f"{hi} 3 free pitches are out 🎉"]
     else:
         parts = [f"{hi} 3 free pitches are used."]
     if views:
@@ -933,7 +933,7 @@ def persona_paywall_retry(brand_name: Optional[str] = None) -> str:
         )
     return (
         "On Pro I run your week: a Monday board, pitches sent from your Gmail with day-4 follow-ups, "
-        "and the reply that turns a yes into paid. Tap unlock and I'll start this week's board."
+        "and the answer that turns a yes into paid. Tap unlock and I'll start this week's board."
     )
 
 
@@ -1123,7 +1123,7 @@ def persona_profile_audit(
     else:
         moves.append("Build **My Kit** so a PR team has a page to click from the pitch.")
     if not kit.get("has_rates") and len(moves) < 3:
-        moves.append("Put rates on the kit so paid asks don't die in the first reply.")
+        moves.append("Put rates on the kit so paid asks don't stall at the first email.")
     pain = notes.get("active_pain") if isinstance(notes.get("active_pain"), dict) else {}
     if (pain.get("code") or "") in ("no_replies", "unopened_or_bounce") and len(moves) < 3:
         moves.append("Follow up anything quiet past day 4 — silence is usually unopened mail, not a no.")
@@ -1132,10 +1132,10 @@ def persona_profile_audit(
         kit_first = bool(moves) and moves[0].startswith(("Publish **My Kit**", "Build **My Kit**"))
         moves.insert(1 if kit_first else 0, f"From your last pitch reviews: {top_fix}.")
     if not moves:
-        moves.append("I'll line up in-niche brands with a real shot at a reply, then we send tight pitches.")
+        moves.append("I'll line up in-niche brands that work with creators like you, then we send tight pitches.")
     steps = "\n".join(f"{i}. {item}" for i, item in enumerate(moves[:3], 1))
     return (
-        f"Reply rate is a profile problem, not a luck problem. For {niche} content, "
+        f"Landing collabs is a profile problem, not a luck problem. For {niche} content, "
         "brands bounce when the page, bio, or follow-up is sloppy.\n\n"
         f"I'd fix this order:\n{steps}\n\n"
         "None of this pauses pitching. Want me to line up 3 brands now, or name one and I'll draft?"
@@ -1206,7 +1206,7 @@ def persona_followup_too_early(brand_name: Optional[str], unlocks_at: Optional[d
     return (
         f"Too soon for a follow-up to **{name}**. Your pitch only just landed, and a bump this early "
         "reads as pushy. Brands get 4 days to answer.\n\n"
-        f"I'll have the follow-up ready **{when}**. If they reply before then, tell me and we'll answer instead."
+        f"I'll have the follow-up ready **{when}**."
     )
 
 

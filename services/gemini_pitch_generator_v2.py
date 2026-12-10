@@ -1023,8 +1023,7 @@ def validate_match(brand: Dict, creator: Dict) -> tuple[bool, Optional[str]]:
 
     if min_followers and creator_followers < min_followers:
         warnings.append(
-            f"This brand typically works with creators over {min_followers:,} followers. "
-            f"Reply rate is under 5%."
+            f"This brand typically works with creators over {min_followers:,} followers."
         )
 
     # Check shipping country

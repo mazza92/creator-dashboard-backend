@@ -119,7 +119,7 @@ def template_reply(state: TurnState) -> str:
     if name == "log_pitch_sent":
         if status in ("logged", "already_logged"):
             lead = "Already logged." if status == "already_logged" else "Logged."
-            return f"{lead} **{brand}** is on your Timeline. I'll check if they replied on day 4."
+            return f"{lead} **{brand}** is on your Timeline. I'll have the follow-up ready on day 4."
         if status == "latest_pitch_is_locked":
             line = f"The **{res.get('locked_brand')}** pitch is still locked, so it hasn't gone out yet."
             if res.get("unsent_draft"):
@@ -131,7 +131,7 @@ def template_reply(state: TurnState) -> str:
     if name == "log_brand_update":
         if status == "needs_sent_first":
             return (f"Did your **{brand or 'that'}** pitch go out from your email first? "
-                    "Once I log the send, I'll log their reply.")
+                    "Once I log the send, I'll update your Timeline.")
         if not res.get("ok"):
             return "Which brand is that about? I'll update your Timeline."
         return res.get("what_changed") or "Updated your Timeline."

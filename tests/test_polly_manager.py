@@ -146,7 +146,7 @@ class FollowupGateTests(unittest.TestCase):
     def test_kit_view_inside_window_waits(self):
         alert = portfolio_view_alert("Glow", 3, followup_at=self.ready)
         self.assertIn("Friday", alert["message"])
-        self.assertEqual(alert["chips"][0]["id"], "checkin_replied")
+        self.assertNotEqual(alert["chips"][0]["id"], "checkin_replied")  # never ask whether they replied
         self.assertEqual(portfolio_view_alert("Glow", 3)["chips"][0]["id"], "draft_followup")
         mail = kit_view_email("Ana", "Glow", 3, False, "beauty", followup_at=self.ready)
         self.assertNotIn("chip=draft_followup", mail["html"])

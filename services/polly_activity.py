@@ -90,16 +90,7 @@ def collect(conn, creator_id: int, since=None, tracker: Optional[Dict[str, Any]]
     email = _gmail_email(conn, creator_id)
     items: List[Dict[str, Any]] = []
 
-    for r in _rows(conn, """
-            SELECT DISTINCT ON (e.brand_id) e.brand_id, e.event_type, e.occurred_at,
-                   COALESCE(e.event_data->>'brand_name', b.brand_name) AS brand_name
-            FROM polly_timeline_events e LEFT JOIN pr_brands b ON b.id = e.brand_id
-            WHERE e.creator_id = %s AND e.event_type = ANY(%s) AND e.occurred_at > %s
-            ORDER BY e.brand_id, e.occurred_at DESC""", (creator_id, list(REPLY_EVENTS), since)):
-        items.append({"type": "reply", "brand_id": r.get("brand_id"), "brand_name": r.get("brand_name"),
-                      "at": _iso(r.get("occurred_at")),
-                      "text": "replied to your pitch" if r["event_type"] != "brand_replied_rejected"
-                      else "answered: not this time"})
+    # Dec 2026: no "replied to your pitch" items. The feed is the outreach work and kit opens, never replies.
 
     views = _rows(conn, """
             SELECT e.brand_id, MAX(e.occurred_at) AS at, COUNT(*) AS n,
@@ -167,7 +158,7 @@ def collect(conn, creator_id: int, since=None, tracker: Optional[Dict[str, Any]]
             if t.get("brand_id") in handled:
                 continue
             items.append({"type": "todo_followup", "brand_id": t.get("brand_id"), "brand_name": t.get("brand_name"),
-                          "task_id": t.get("id"), "text": "no reply yet: a short follow-up gets most answers"})
+                          "task_id": t.get("id"), "text": "day-4 follow-up ready to write"})
         for d in drafts or []:
             items.append({"type": "todo_draft", "brand_id": d.get("brand_id"), "brand_name": d.get("brand_name"),
                           "text": "pitch written, not sent yet"})
@@ -179,7 +170,6 @@ def collect(conn, creator_id: int, since=None, tracker: Optional[Dict[str, Any]]
     return {
         "items": trimmed,
         "counts": {
-            "replies": sum(1 for i in items if i["type"] == "reply"),
             "kit_views": sum(1 for i in items if i["type"] == "kit_view"),
             "sent": len(sent),
             "followups": sum(1 for i in items if i["type"] == "followup_sent"),
@@ -192,17 +182,15 @@ def headline(activity: Dict[str, Any]) -> str:
     first = items[0] if items else {}
     kind = first.get("type")
     name = first.get("brand_name") or "A brand"
-    if kind == "reply":
-        return f"🎉 You heard back from **{name}**."
     if kind == "kit_view":
-        return f"👀 **{name}** opened your media kit. Brands that look usually reply."
+        return f"👀 **{name}** opened your media kit. That's a real look."
     if kind in ("followup_sent", "sent", "next"):
         return "I kept your outreach going while you were away."
     return "A couple of things are waiting for you."
 
 
 def live_events(conn, creator_id: int, since) -> List[Dict[str, Any]]:
-    """New kit views and replies since the page last checked, for the in-app toast."""
+    """New kit views since the page last checked, for the in-app toast (no reply toasts, Dec 2026)."""
     since = _aware(since) or (_now() - timedelta(minutes=10))
     out = []
     for r in _rows(conn, """
@@ -210,11 +198,10 @@ def live_events(conn, creator_id: int, since) -> List[Dict[str, Any]]:
                    COALESCE(e.event_data->>'brand_name', b.brand_name) AS brand_name
             FROM polly_timeline_events e LEFT JOIN pr_brands b ON b.id = e.brand_id
             WHERE e.creator_id = %s AND e.occurred_at > %s
-              AND (e.event_type = 'portfolio_viewed' OR e.event_type = ANY(%s))
-            ORDER BY e.occurred_at DESC LIMIT 5""", (creator_id, since, list(REPLY_EVENTS))):
+              AND e.event_type = 'portfolio_viewed'
+            ORDER BY e.occurred_at DESC LIMIT 5""", (creator_id, since)):
         name = r.get("brand_name") or "A brand"
-        text = (f"{name} just opened your media kit" if r["event_type"] == "portfolio_viewed"
-                else f"{name} replied to your pitch")
-        out.append({"type": "kit_view" if r["event_type"] == "portfolio_viewed" else "reply",
+        text = f"{name} just opened your media kit"
+        out.append({"type": "kit_view",
                     "brand_id": r.get("brand_id"), "brand_name": name, "text": text, "at": _iso(r.get("occurred_at"))})
     return out

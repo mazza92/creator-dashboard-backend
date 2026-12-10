@@ -173,14 +173,14 @@ class ProConversionTests(unittest.TestCase):
     def test_followup_offer_names_brands_and_free_draft(self):
         stale = {"names": ["Glow Co", "Byoma"], "count": 4, "top": {"id": 9, "name": "Glow Co"}}
         msg = followup_offer_message("Ana", stale)
-        self.assertIn("**4 brands** you pitched haven't replied in over a week: **Glow Co** and **Byoma**, plus 2 more", msg["content"])
+        self.assertIn("**4 brands** you pitched over a week ago haven't had a follow-up yet: **Glow Co** and **Byoma**, plus 2 more", msg["content"])
         self.assertIn("day 4 and day 10", msg["content"])
         self.assertIn("$19/mo", msg["content"])
         self.assertEqual(msg["task_chips"][0]["action"], "unlock_pro")
         draft = msg["task_chips"][1]
         self.assertEqual((draft["action"], draft["brand_id"], draft["is_followup"]), ("generate_pitch", 9, True))
         one = followup_offer_message("", {"names": ["Sol"], "count": 1, "top": {"id": 2, "name": "Sol"}}, trial=True)
-        self.assertIn("**1 brand** you pitched hasn't replied", one["content"])
+        self.assertIn("**1 brand** you pitched over a week ago hasn't had a follow-up yet", one["content"])
         self.assertIn("free for 7 days", one["content"])
 
     def test_scrub_removes_nonexistent_buttons(self):
@@ -205,7 +205,8 @@ class StateOpenerTests(unittest.TestCase):
         ]})
         self.assertEqual(out["state"], "kit_view")
         ids = [c["id"] for c in out["starters"]]
-        self.assertEqual(ids[:2], ["draft_followup", "checkin_replied"])
+        self.assertEqual(ids[0], "draft_followup")
+        self.assertNotIn("checkin_replied", ids)
 
     def test_old_kit_view_ignored(self):
         out = state_opener("Ana", tracker={"recent_timeline": [

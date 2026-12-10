@@ -102,13 +102,10 @@ def hotlist_message(conn, creator_id: int, first: str = "", is_pro: bool = False
         try:
             last = last_week_facts(conn, creator_id, now)
             sent = int(last.get("pitched") or 0)
-            replies = len(last.get("reply_names") or [])
             opens = len(last.get("kit_names") or [])
             bits = [f"{sent} pitch{'es' if sent != 1 else ''} sent"]
             if opens:
                 bits.append(f"{opens} kit open{'s' if opens != 1 else ''}")
-            if replies:
-                bits.append(f"{replies} repl{'ies' if replies != 1 else 'y'}")
             pro_line = "Last week Autopilot: " + " · ".join(bits)
         except Exception:
             conn.rollback()

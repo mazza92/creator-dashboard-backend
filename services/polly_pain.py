@@ -45,20 +45,19 @@ FIX_LABELS = {
 
 CHECKIN_AFTER = timedelta(hours=24)
 
+# Dec 2026: no "I heard back" chip. We never ask whether a brand replied; the check-in is about our next step.
 CHECKIN_CHIPS = [
-    {"id": "checkin_quiet", "label": "Still quiet — draft follow-up", "action": "task_act"},
-    {"id": "checkin_replied", "label": "I heard back", "action": "task_act"},
+    {"id": "checkin_quiet", "label": "Draft the follow-up", "action": "task_act"},
     {"id": "checkin_bounced", "label": "Email bounced", "action": "task_act"},
-    {"id": "checkin_passed", "label": "They passed", "action": "task_act"},
     {"id": "checkin_not_sent", "label": "I never sent it", "action": "task_act"},
+    {"id": "move_on", "label": "Stop following up", "action": "task_act"},
 ]
 
 CHECKIN_CHIPS_EARLY = [
-    {"id": "checkin_quiet", "label": "Still quiet", "action": "task_act"},
-    {"id": "checkin_replied", "label": "I heard back", "action": "task_act"},
+    {"id": "checkin_quiet", "label": "Keep the follow-up on", "action": "task_act"},
     {"id": "checkin_bounced", "label": "Email bounced", "action": "task_act"},
-    {"id": "checkin_passed", "label": "They passed", "action": "task_act"},
     {"id": "checkin_not_sent", "label": "I never sent it", "action": "task_act"},
+    {"id": "move_on", "label": "Stop following up", "action": "task_act"},
 ]
 
 # "Brand replied" answers. Gifted and paid offers also open a deal on the creator's Tracker
@@ -68,7 +67,7 @@ REPLY_KIND_CHIPS = [
     {"id": "checkin_paid", "label": "Paid offer", "action": "task_act"},
     {"id": "checkin_question", "label": "They asked something", "action": "task_act"},
     {"id": "checkin_passed", "label": "They passed", "action": "task_act"},
-    {"id": "checkin_mistake", "label": "No reply, I tapped by mistake", "action": "task_act"},
+    {"id": "checkin_mistake", "label": "Tapped by mistake", "action": "task_act"},
 ]
 
 
@@ -90,7 +89,7 @@ def _as_dt(value: Any) -> Optional[datetime]:
 
 def checkin_ask(brand_name: Optional[str] = None) -> str:
     name = (brand_name or "them").strip() or "them"
-    return f"Got any reply from **{name}** since you contacted them?"
+    return f"Your pitch to **{name}** is out. I'll have the follow-up ready on day 4."
 
 
 def checkin_chips(

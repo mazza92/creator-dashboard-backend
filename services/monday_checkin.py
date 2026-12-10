@@ -90,7 +90,7 @@ def brand_picks(cur, creator_id: int, niches: List[str], limit: int = 2) -> List
         if int(c["id"]) in pays:
             badge, kind, line = "GIFTS + PAYS", "green", "Pays creators as well as gifting"
         elif c.get("reply_band") == "high":
-            badge, kind, line = "REPLIES", "green", c.get("reply_reason") or "Has replied to creators on Newcollab"
+            badge, kind, line = "ACTIVE", "green", c.get("reply_reason") or "Works with creators like you"
         elif c.get("thanos_level") == 4:
             badge, kind, line = "NEW THIS WEEK", "grey", "Just added to your matches"
         else:

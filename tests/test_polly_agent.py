@@ -26,12 +26,12 @@ class NeedsTests(unittest.TestCase):
         needs = A._needs({}, self.KIT, 0, NOW, early)
         self.assertEqual(needs[0]["title"], "Glow Lab opened your kit twice")
         labels = [a["label"] for a in needs[0]["actions"]]
-        self.assertEqual(labels[0], "They contacted me")
-        self.assertTrue(labels[1].startswith("Follow-up opens"))
-        self.assertTrue(needs[0]["actions"][1]["disabled"])
+        self.assertNotIn("They contacted me", labels)  # Dec 2026: never ask whether a brand replied
+        self.assertTrue(labels[0].startswith("Follow-up opens"))
+        self.assertTrue(needs[0]["actions"][0]["disabled"])
         due = A._needs({}, self.KIT, 0, NOW, {})
-        self.assertEqual(due[0]["actions"][1]["label"], "Help me follow up")
-        self.assertEqual(due[0]["actions"][1]["chip"]["id"], "draft_followup")
+        self.assertEqual(due[0]["actions"][0]["label"], "Help me follow up")
+        self.assertEqual(due[0]["actions"][0]["chip"]["id"], "draft_followup")
 
     def test_replies_then_waiting_pitches_then_kit_opens_at_most_three(self):
         tracker = {"columns": [{"cards": [{"brand_id": 9, "brand_name": "Lumi", "next": {
@@ -122,7 +122,7 @@ class EvidenceDb(unittest.TestCase):
 
     def test_evidence_only_with_two_events_inside_its_window(self):
         out = A.evidence(self.conn, [10, 11, 12, 13, 14], "micro", NOW)
-        self.assertEqual(out[10]["why"], "Replied to 2 creators with a similar audience in the last 30 days")
+        self.assertEqual(out[10]["why"], "Works with creators like you (active in the last 30 days)")
         self.assertEqual(out[10]["who"], "Creator team inbox · verified")
         self.assertEqual(out[11]["why"], "Confirmed gifting to fitness creators in the last 60 days")
         self.assertEqual(out[11]["who"], "Marketing inbox")                       # not verified: no badge
@@ -180,8 +180,9 @@ class AgentHomeShapeTests(unittest.TestCase):
         self.assertEqual(out["goal"]["current"], "negotiation")
         self.assertEqual(out["goal"]["goal"], "Your goal: $1,000 a month, starting with a first paid collab")
         self.assertEqual([s["label"] for s in out["goal"]["stages"]],
-                         ["Discover", "Pitch", "Reply", "Negotiation", "Won"])
-        self.assertEqual(out["needs"][0]["actions"][0]["label"], "They contacted me")
+                         ["Discover", "Pitch", "In talks", "Negotiation", "Won"])
+        self.assertEqual(out["needs"][0]["actions"][0]["label"], "Help me follow up")
+        self.assertNotIn("replied", [f["label"] for f in out["funnel"]])
 
 
 class GoalPlanTests(unittest.TestCase):
@@ -217,7 +218,7 @@ class ProofTests(unittest.TestCase):
         with mock.patch.object(A, "_rows", return_value=[{"sent": 1200, "opened": 200}]):
             out = A.proof(mock.MagicMock(), [1, 2, 3], ev)
         self.assertEqual(out, ["2 of your 3 brands: a direct line to their creator, marketing or PR team (1 verified)",
-                               "2 of them replied to, gifted or looked at creators like you recently",
+                               "2 of them worked with, gifted or looked at creators like you recently",
                                "1 in 6 brands Polly pitched in the last 60 days opened the creator's kit"])
 
     def test_small_samples_say_nothing(self):

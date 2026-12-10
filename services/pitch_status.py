@@ -21,16 +21,17 @@ PICK_WINDOW = "Most brands pick within 2 to 3 weeks of opening their roster."
 # stage: (label, who acts next, copy). {brand} and {date} are filled in.
 STAGES: Dict[str, tuple] = {
     "drafted": ("Drafted", "You", "Written, not sent yet. Tap Send email on its pitch card in Polly."),
-    "sent": ("Sent", "Brand", "It's in their inbox. I'll check in on day 4 and day 10."),
-    "replied_interested": ("Replied · interested", "You",
-                           "They said yes. Reply with your address and a usage rate."),
-    "replied_question": ("Replied · question", "You", "They asked something. Reply within 24 hours."),
-    "replied_rejected": ("Replied · passed", "Nobody", "They passed this time. I'll line up a better fit."),
+    "sent": ("Sent", "Brand", "It's in their inbox. I'll follow up on day 4 and day 10."),
+    # Dec 2026: no "Replied" status shown to creators (we sell the outreach, not replies). Keys stay internal.
+    "replied_interested": ("In talks", "You",
+                           "They said yes. Send your address and a usage rate."),
+    "replied_question": ("In talks", "You", "They asked something. Answer within 24 hours."),
+    "replied_rejected": ("Passed", "Nobody", "Not this time. I'll line up a better fit."),
     "bounced": ("Bounced", "You", "That address bounced. Send me another inbox for {brand}."),
     "shipping": ("Shipping", "Brand ships", "Your PR is on its way. Tell me when it lands."),
     "content_due": ("Content due", "You", "Post your content{date_part}."),
     "posted": ("Posted", "Brand", "Content is live. Ask if they want to run it as an ad."),
-    "dropped": ("Dropped", "Nobody", "No reply after 14 days. I'll flag their next campaign."),
+    "dropped": ("Dropped", "Nobody", "Pitch and follow-ups done. I'll flag their next campaign."),
     "applied": ("Applied", "Brand", "You're in {brand}'s applicant pool. They choose who gets PR."),
     "picked": ("Picked 🎉", "Brand ships", "You've been picked. {brand} has your shipping address."),
     "completed": ("Done", "Nobody", "Added to your kit."),
@@ -176,9 +177,7 @@ def signal_lines(sig: Dict[str, Any], stage: Optional[str] = None,
     elif pitched >= 2:
         lines.append(f"Pitched by {pitched} creators in the last 30 days")
     if sig.get("last_reply_at"):
-        lines.append(f"Brand last replied to a creator {_ago(sig['last_reply_at'], now)}")
-    elif int(sig.get("pitched_90d") or 0) >= 3:
-        lines.append("No replies to creators on Newcollab yet")
+        lines.append("Active with creators recently")
     return lines
 
 
@@ -190,10 +189,11 @@ def relationship_status(stage: Optional[str], brand: str, sig: Optional[Dict[str
     view["signals"] = signal_lines(sig, stage, now)
     if stage == "applied":
         view["timing"] = PICK_WINDOW
-    for key in ("pitched_30d", "replied_90d", "pitched_90d", "applicants"):
+    # replied_90d / last_reply_at stay internal: creators never see reply counts or dates.
+    for key in ("pitched_30d", "pitched_90d", "applicants"):
         if sig.get(key) is not None:
             view[key] = int(sig[key] or 0)
-    for key in ("last_reply_at", "kit_viewed_at"):
+    for key in ("kit_viewed_at",):
         if sig.get(key):
             view[key] = _aware(sig[key]).isoformat()
     return view

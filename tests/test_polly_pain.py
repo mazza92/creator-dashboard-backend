@@ -172,7 +172,7 @@ class PainDiagnosisTests(unittest.TestCase):
         from services.polly_pain import checkin_ask
         self.assertEqual(
             checkin_ask("CertaPet"),
-            "Got any reply from **CertaPet** since you contacted them?",
+            "Your pitch to **CertaPet** is out. I'll have the follow-up ready on day 4.",
         )
 
 

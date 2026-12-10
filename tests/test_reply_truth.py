@@ -88,8 +88,9 @@ class OwnEmailNotLogged(unittest.TestCase):
 class Labels(unittest.TestCase):
     def test_no_chip_reads_like_a_status(self):
         from services.polly_pain import CHECKIN_CHIPS
-        self.assertIn("I heard back", [c["label"] for c in CHECKIN_CHIPS])
-        self.assertNotIn("They replied", [c["label"] for c in CHECKIN_CHIPS])
+        labels = [c["label"] for c in CHECKIN_CHIPS]
+        self.assertNotIn("I heard back", labels)  # Dec 2026: no reply check-in chip
+        self.assertNotIn("They replied", labels)
 
 
 if __name__ == "__main__":

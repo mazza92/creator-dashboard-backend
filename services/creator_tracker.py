@@ -38,7 +38,7 @@ COLUMNS = (
     ("lined_up", "Lined up"),
     ("pitched", "Pitched"),
     ("followed_up", "Followed up"),
-    ("replied", "Wrote back"),
+    ("replied", "In talks"),  # key stays 'replied' internally; creators never see "replied" (Dec 2026)
     ("negotiating", "Talking money"),
     ("booked", "Confirmed"),
     ("done", "Paid / received"),
@@ -211,9 +211,8 @@ def pitch_math(goal_cents: int, followers: int, rates: Dict[str, Any]) -> Dict[s
     avg = int((low + high) / 2)
     deals = max(1, math.ceil(goal_cents / avg))
     pitches = math.ceil(deals / (rates["reply_rate"] * rates["deal_rate"]))
-    return {"avg_deal_cents": avg, "deals": deals, "pitches": pitches,
-            "reply_rate": round(rates["reply_rate"], 3), "deal_rate": round(rates["deal_rate"], 3),
-            "rates_source": rates["source"]}
+    # reply_rate / deal_rate stay internal: creators never see reply rates (Dec 2026).
+    return {"avg_deal_cents": avg, "deals": deals, "pitches": pitches, "rates_source": rates["source"]}
 
 
 def get_goal(conn, creator_id: int, month: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -392,7 +391,7 @@ def _log_event(conn, creator_id, brand_id, name, action, reply_event, deal) -> N
         from services.polly_tracker import add_event
         labels = {
             "gifted_offer": f"Gifted offer · {name}", "paid_offer": f"Paid offer · {name}",
-            "question": f"Brand replied · {name}", "booked": f"Booked · {name}", "shipped": f"Box shipped · {name}",
+            "question": f"Question · {name}", "booked": f"Booked · {name}", "shipped": f"Box shipped · {name}",
             "arrived": f"Box arrived · {name}", "posted": f"Content posted · {name}", "paid": f"Paid · {name}",
             "closed": f"Closed · {name}",
         }
@@ -938,8 +937,6 @@ def first_run_payload(conn, creator_id: int, now: Optional[datetime] = None) -> 
         "goal_cents": cents, "goal_set": bool(goal), "month": datetime(now.year, now.month, 1).strftime("%B"),
         "per_week": weekly_target(cents, prof["followers"], rates),
         "this_week": len(this_week), "planned_total": len(rows),
-        "reply_one_in": max(1, round(1 / m["reply_rate"])) if m["reply_rate"] else None,
-        "deal_one_in": max(1, round(1 / m["deal_rate"])) if m["deal_rate"] else None,
         "niches": prof.get("niches") or [],
         "brands": brands,
         "free_left": None if balance is None else balance["left"],
@@ -1143,8 +1140,6 @@ def goal_plan_message(conn, creator_id: int, now: Optional[datetime] = None) -> 
         "goal_plan": {
             "amount_cents": cents, "month": month, "per_week": per_week, "deals": m["deals"],
             "avg_deal_cents": m["avg_deal_cents"],
-            "reply_one_in": max(1, round(1 / m["reply_rate"])) if m["reply_rate"] else None,
-            "deal_one_in": max(1, round(1 / m["deal_rate"])) if m["deal_rate"] else None,
             "planned": len(rows), "paid": paid_n, "gifted": len(rows) - paid_n,
             "later": later, "weeks_ahead": weeks_ahead,
             "days": days, "mode": mode, "note": note,
@@ -1364,7 +1359,7 @@ def build_tracker(conn, creator_id: int, now: Optional[datetime] = None) -> Dict
                 c["column"] = col
                 due = q.get("followup_due_at") if q.get("followup_status") in ("scheduled", "headsup") else None
                 c["next"] = ({"label": f"Follow-up {_fmt_day(due)}", "date": _aware(due).date().isoformat()} if due
-                             else {"label": "Waiting for a reply"})
+                             else {"label": "Follow-up sent" if fu else "Pitched"})
             sent = _aware(q["sent_at"])
             _mark_sent(c, sent, q.get("followup_sent_at"))
             calendar.append({"date": sent.date().isoformat(), "kind": "sent", "brand_id": bid,
@@ -1400,7 +1395,7 @@ def build_tracker(conn, creator_id: int, now: Optional[datetime] = None) -> Dict
         c = card(bid, p.get("brand_name"), p.get("logo"), p.get("category"))
         if c["column"] == "lined_up":
             c["column"] = "followed_up" if int(p.get("followup_count") or p.get("follow_up_count") or 0) else "pitched"
-            c["next"] = {"label": "Waiting for a reply"}
+            c["next"] = {"label": "Follow-up sent" if c["column"] == "followed_up" else "Pitched"}
             if p.get("pitched_at"):
                 _mark_sent(c, p.get("pitched_at"))
                 calendar.append({"date": _aware(p["pitched_at"]).date().isoformat(), "kind": "sent", "brand_id": bid,
@@ -1416,7 +1411,7 @@ def build_tracker(conn, creator_id: int, now: Optional[datetime] = None) -> Dict
             continue
         c = cards.get(bid) or card(bid, _brand_name(conn, bid))
         if ev["event_type"] == "brand_replied_rejected":
-            c["column"], c["next"] = "closed", {"label": "They passed"}
+            c["column"], c["next"] = "closed", {"label": "Not this time"}
         else:
             c["column"] = "replied"
             c["next"] = {"label": "Tell me what they offered", "your_move": True, "action": "replied"}
@@ -1573,7 +1568,6 @@ def build_tracker(conn, creator_id: int, now: Optional[datetime] = None) -> Dict
         },
         "suggestion": suggestion,
         "funnel": {"pitched": pitched_month, "pitches_needed": math_["pitches"], "opened": opened_month,
-                   "replied": replied_month,
                    "negotiating": negotiating_n, "negotiating_cents": sum(int(d.get("value_cents") or 0)
                                                                            for d in deals if d.get("stage") == "negotiating"),
                    "booked_or_paid": booked_n},

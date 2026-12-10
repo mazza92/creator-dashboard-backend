@@ -75,19 +75,6 @@ def _followup_chip(brand_id: Any, name: str) -> Dict[str, Any]:
     }
 
 
-def _replied_chip(brand_id: Any, name: str, task_id: Any = None) -> Dict[str, Any]:
-    chip = {
-        "id": "checkin_replied",
-        "label": f"Got a reply from {name}?",
-        "action": "task_act",
-        "brand_id": brand_id,
-        "brand_name": name,
-    }
-    if task_id:
-        chip["task_id"] = task_id
-    return chip
-
-
 PAID_LADDER_AFTER = 3
 
 
@@ -167,7 +154,6 @@ def state_opener(
             ),
             "starters": [
                 _followup_chip(bid, name),
-                _replied_chip(bid, name),
                 dict(GIFTED_LISTS_CHIP),
             ],
         }
@@ -180,8 +166,8 @@ def state_opener(
         return {
             "state": "checkin",
             "greeting": (
-                f"{hello} — quick one on **{name}**. Did they reply since you pitched them?\n\n"
-                "Tap what happened and I'll take the next step."
+                f"{hello} — quick one on **{name}**. Your pitch is out and the follow-up is next.\n\n"
+                "Bounced or never sent? Tap it and I'll fix it."
             ),
             "starters": checkin_chips(
                 {"id": pulse.get("brand_id"), "name": name},
@@ -198,7 +184,7 @@ def state_opener(
             "greeting": (
                 f"{hello} — your **{pending_name}** pitch is written but not sent yet.\n\n"
                 "Tap **Show my pitch**, then **Send email**: it opens in your mail app, ready to go, "
-                "and I track the reply on Timeline."
+                "and I line up the follow-up on Timeline."
             ),
             "starters": [
                 {
@@ -254,7 +240,7 @@ def state_opener(
             "state": "kit_not_live",
             "greeting": (
                 f"{hello} — your kit isn't live yet, and every pitch links to it. "
-                "Brands open it before they reply.\n\n"
+                "Brands open it before they decide.\n\n"
                 "It's a 2-minute fix: add 3 posts, a one-line bio, hit publish. "
                 "Want me to walk you through it?"
             ),
