@@ -419,7 +419,7 @@ _SURVEY_GOAL = {
 _SURVEY_PAIN = {
     "finding_brands": "the hard part is knowing who to pitch. So I did that bit.",
     "writing_pitches": "the hard part is knowing what to say. So I'll write the pitch.",
-    "no_replies": "brands never reply. So I picked ones that actually answer creators.",
+    "no_replies": "pitching enough brands by hand takes hours. So I'll do the outreach: the right brands, a pitch for each, the follow-ups.",
     "no_portfolio": "you don't have a portfolio yet. Gifted collabs fix that, and these take new creators.",
     "pricing": "pricing is the tricky bit. We'll get there; first, brands that'll say yes.",
 }
@@ -448,7 +448,7 @@ def persona_first_matches(
     pain_key = next((p for p in (survey.get("pain") or []) if p in _SURVEY_PAIN), "")
     pain = _SURVEY_PAIN.get(pain_key, "")
     if pain_key == "no_replies" and not answering:
-        pain = "brands never reply. So I picked brands that work with creators your size."
+        pain = "pitching enough brands by hand takes hours. So I picked brands that work with creators your size, and I'll do the outreach."
     if pain:
         bits.append(f"and {pain}")
     if bits:

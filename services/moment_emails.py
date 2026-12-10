@@ -262,7 +262,7 @@ def first_pitch_email(conn, first: str, rows: List[Dict[str, Any]], unsub: str) 
                                                           brand_name=r.get("brand_name") or "", kind="first_pitch"))
     lines = ["I matched you with these brands when you joined. Your 3 free pitches are ready to use: "
              "I write each one for that brand, you send it from your own Gmail.", cards,
-             "Most creators get their first reply within a week of sending."]
+             "Finding the right brand and writing the pitch is the slow part. That part is done."]
     from urllib.parse import urlencode
     polly = f"{pa.frontend_url()}{pa.POLLY_PATH}?" + urlencode(
         {"utm_source": "email", "utm_medium": "polly_alert", "utm_campaign": "first_pitch"})

@@ -37,7 +37,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(chips[1]["label"], "Find brands to contact")
         self.assertEqual(chips[2]["action"], "ask_brand")
         self.assertEqual(chips[3]["action"], "coach_profile")
-        self.assertEqual(chips[3]["label"], "Make my kit get more replies")
+        self.assertEqual(chips[3]["label"], "Make my portfolio stand out")
         self.assertEqual(ids[-1], "paid_ugc")
         self.assertEqual(chips[-1]["action"], "suggest_gigs")
         self.assertEqual(chips[-1]["hint"], "Live briefs — tap Apply")

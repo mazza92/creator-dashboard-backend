@@ -288,7 +288,7 @@ def board_from_facts(facts: Dict[str, Any], now: Optional[datetime] = None) -> D
     if facts.get("stalled"):
         tasks.append(_task(
             "swap", "Swap in fresh brands",
-            "No replies two weeks in. I'll switch to brands that answer creators your size.",
+            "Two weeks on the same list. I'll freshen it with new brands that work with creators your size.",
             False, {"id": "line_up", "label": "Swap in new brands", "action": "suggest_brands",
                     "deal": "gifted", "skip_discovery": True},
         ))
@@ -427,7 +427,7 @@ def board_email(first_name: str, board: Dict[str, Any], unsubscribe_url: str = "
         items = "".join(f"<li style=\"margin:0 0 6px 0;\">{escape(t['label'])}</li>" for t in left[:6])
         lines.append(f"For you this week:<ul style=\"margin:8px 0 0 18px;padding:0;\">{items}</ul>")
     lines.append("Every weekday I send new pitches from your Gmail and follow up in the same thread.")
-    buttons = [{"label": f"Got a reply from {f['brand_name']}?", "href": chip_link(
+    buttons = [{"label": f"Heard from {f['brand_name']}? Hold the follow-up", "href": chip_link(
         "checkin_replied", brand_id=f.get("brand_id"), brand_name=f["brand_name"], kind="monday_board")}
         for f in followups[:3]]
     if open_href:
@@ -507,11 +507,6 @@ def renewal_lines(counts: Dict[str, int], renews_at: datetime, next_brands: List
     if replies:
         lines.append(f"💬 **{_plural(replies, 'reply', 'replies')}** logged. Tap any yes and I'll write your answer "
                      "and the paid usage ask.")
-    else:
-        lines.append(
-            "💬 I can't see your inbox, so tell me: **did any brand reply?** Tap below and I'll write your answer. "
-            "If not yet, that's normal: brands often answer 2–4 weeks after a pitch, and I keep following up."
-        )
     if counts.get("paid"):
         lines.append(f"💰 **{_plural(int(counts['paid']), 'paid deal')}** landed.")
     if next_brands:
@@ -533,8 +528,7 @@ def renewal_email(first_name: str, lines: List[str], unsubscribe_url: str = "", 
 
     subject = "What Pro did for you this month"
     html_lines = [_md_html(line) for line in lines]
-    buttons = [{"label": "A brand replied", "href": chip_link("a_brand_replied", kind="renewal_note")},
-               {"label": "No replies yet: tune my pitches", "href": chip_link("tune_outreach", kind="renewal_note")}]
+    buttons = [{"label": "See my outreach", "href": chip_link("open_board", kind="renewal_note")}]
     if open_href:
         buttons.append({"label": "Open my weekly report", "href": open_href})
     links = [{"label": "Manage plan", "href": manage_href}] if manage_href else None

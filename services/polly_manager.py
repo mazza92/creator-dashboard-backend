@@ -165,7 +165,7 @@ def _next_step(key: str, c: Dict[str, int], has_rates: bool) -> Dict[str, Any]:
     if key == "pitching":
         return {
             "label": "Keep pitches going out",
-            "why": "Replies come from steady pitching plus day-4 follow-ups.",
+            "why": "Steady outreach every weekday, with the day-4 follow-up, is the whole job. I handle it.",
             "chip": dict(gifted_chip, label="Line up brands to pitch"),
         }
     if key == "first_yes":
@@ -450,7 +450,7 @@ def away_brief_message(items: Dict[str, Any], career: Optional[Dict[str, Any]] =
             })
     for t in followups:
         name = t.get("brand_name")
-        lines.append(f"🔔 Day-4 follow-up due for **{name}**. It's free and it's where most replies come from.")
+        lines.append(f"🔔 Day-4 follow-up due for **{name}**. One short nudge in the same thread, and it's free.")
         if len(chips) < 3:
             chips.append({
                 "id": "draft_followup", "label": f"Draft {name} follow-up", "action": "generate_pitch",

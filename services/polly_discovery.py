@@ -483,6 +483,7 @@ CHIP_NON_ANSWERS = SETUP_CHIP_LABELS | {
     "find me 3 brands to pitch today",
     "write a pitch for a brand i name",
     "help me get more replies from brands",
+    "make my pitches stronger",
     "find paid ugc offers",
     "find more offers",
     "find more",
@@ -808,7 +809,7 @@ def starters_for(notes: Optional[Dict] = None, top_brand: Optional[str] = None) 
             },
             {
                 "id": "more_replies",
-                "label": "Make my kit get more replies",
+                "label": "Make my portfolio stand out",
                 "hint": "Rates, bio, and proof brands open",
                 "action": "coach_profile",
             },
