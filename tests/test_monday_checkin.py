@@ -30,17 +30,15 @@ def _render(ctx):
         unsubscribe_url="u", preferences_url="p", subject=ctx["subject_override"], **ctx)
 
 
-def test_pitched_last_week_gets_the_checkin():
+def test_pitched_last_week_gets_brand_picks_not_a_reply_checkin():
+    """Dec 2026: we sell the outreach, not replies. No 'Did X reply?' check-in, ever."""
     ctx = _ctx()
-    assert ctx["variant"] == "checkin"
-    assert ctx["subject_override"] == "Did Saltwell Skin reply, Maya?"
-    assert [c["name"] for c in ctx["checks"]] == ["Saltwell Skin", "Kindle Candle Co"]
+    assert ctx["variant"] == "quiet" and ctx["checks"] == []
+    assert "reply" not in ctx["subject_override"].lower()
     html = _render(ctx)
-    for text in ("how did last week's pitches go", "They replied", "Email bounced", "No reply yet",
-                 "Check in Gmail", "Glowly", "PAID UGC", "Open my pitch", "2 of 3 free pitches left",
-                 "41", "Put Polly on Autopilot", "$19/mo"):
+    for text in ("Glowly", "PAID UGC", "Open my pitch", "2 of 3 free pitches left", "41", "$19/mo"):
         assert text in html, text
-    assert "Reply Chance" not in html and "Start 7 days free" not in html
+    assert "They replied" not in html and "No reply yet" not in html
 
 
 def test_quiet_week_leads_with_brands_and_trial_when_eligible():

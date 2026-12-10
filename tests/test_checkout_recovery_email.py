@@ -64,9 +64,10 @@ class SequenceTests(unittest.TestCase):
             self.assertNotIn(word, text)
 
     def test_proof_uses_the_strongest_real_fact(self):
-        facts = {"replied": "Anua", "viewed": None, "pros_week": 18, "pitches_week": 1317}
+        facts = {"replied": "Anua", "viewed": "Anua", "pros_week": 18, "pitches_week": 1317}
         m = CR.proof_email("Maya", "https://app/pro", "", BRANDS, facts)
-        self.assertEqual(m["subject"], "Anua replied to you")
+        self.assertEqual(m["subject"], "Anua looked at your portfolio")  # replies are never the hook
+        self.assertNotIn("replied", m["html"])
         self.assertIn("18 creators started their assistant this week. Polly sent 1,317 pitches for them.", m["html"])
         m = CR.proof_email("", "https://app/pro", "", BRANDS, {"viewed": "Rhode", "pros_week": 2, "pitches_week": 40})
         self.assertEqual(m["subject"], "Rhode looked at your portfolio")

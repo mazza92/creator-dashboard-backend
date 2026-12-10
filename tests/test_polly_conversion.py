@@ -251,7 +251,7 @@ class AlertEmailTests(unittest.TestCase):
     def test_kit_view_email_pro_names_brand(self):
         mail = kit_view_email("Ana", "Glow Co", 9, is_pro=True)
         self.assertIn("Glow Co", mail["subject"])
-        self.assertIn("They already replied", mail["html"])
+        self.assertNotIn("replied", mail["html"])
 
     def test_kit_view_email_free_hides_brand(self):
         mail = kit_view_email("Ana", "Glow Co", 9, is_pro=False, category="Accessories")
@@ -270,7 +270,8 @@ class AlertEmailTests(unittest.TestCase):
         })
         self.assertIn("Glow Co", mail["subject"])
         self.assertIn("<strong>Glow Co</strong>", mail["html"])
-        self.assertIn("chip=checkin_replied", mail["html"])
+        self.assertNotIn("checkin_replied", mail["html"])  # Dec 2026: no reply check-ins in emails
+        self.assertIn("chip=open", mail["html"])
         self.assertNotIn("Nope", mail["html"])
 
     def test_email_nudges_sends_and_skips_unsubscribed(self):

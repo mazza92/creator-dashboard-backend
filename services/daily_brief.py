@@ -451,10 +451,6 @@ def _btn(label: str, href: str, dark: bool = True) -> str:
 
 def summary_line(c: Dict[str, Any]) -> str:
     bits = []
-    replies = c.get("replies") or []
-    if replies:
-        bits.append(f"<strong>{escape(replies[0]['brand_name'])} replied</strong>" if len(replies) == 1
-                    else f"<strong>{len(replies)} brands replied</strong>")
     y = len(c.get("yesterday_pitches") or [])
     if y:
         bits.append(f"Polly pitched <strong>{_plural(y, 'brand')}</strong> for you yesterday")
@@ -543,9 +539,6 @@ def _line(icon: str, html: str, last: bool = False) -> str:
 
 def whats_new_block(c: Dict[str, Any]) -> str:
     rows = []
-    for r in (c.get("replies") or [])[:2]:
-        rows.append(("💬", f"<strong>{escape(r['brand_name'])} replied</strong>"
-                           f' <span style="color:{MUTED};">· {move_detail(r)}</span>'))
     for v in c.get("new_views") or []:
         n = int(v.get("count") or 1)
         rows.append(("👀", f"<strong>{escape(v.get('brand_name') or 'A brand')}</strong> opened your kit"
@@ -574,16 +567,30 @@ def whats_new_block(c: Dict[str, Any]) -> str:
                     + f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{body}</table>')
 
 
+def open_forms_block(c: Dict[str, Any]) -> str:
+    forms = c.get("open_forms") or []
+    if not forms:
+        return ""
+    rows = []
+    for k, f in enumerate(forms):
+        cat = f' <span style="color:{MUTED};">· {escape(f["category"])}</span>' if f.get("category") else ""
+        rows.append(_line("📝", f'<strong>{escape(f["brand_name"])}</strong>{cat} '
+                                f'<a href="{escape(f["url"], quote=True)}" style="color:{ACCENT};font-weight:700;'
+                                f'text-decoration:none;">Apply →</a>', last=(k == len(forms) - 1)))
+    return _section(_kicker("📝 Open PR forms", "apply in a couple of minutes")
+                    + f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{"".join(rows)}</table>')
+
+
 def needs_you_block(c: Dict[str, Any]) -> str:
     from services.polly_alerts import chip_link
 
-    moves, check = c.get("moves") or [], c.get("check") or []
+    moves = c.get("moves") or []
     if not c.get("is_pro") and not moves:
         return ""
     cards = []
     for i, m in enumerate(moves):
         nxt = m.get("next") or {}
-        kick = "Brand replied" if m.get("column") in REPLIED_COLUMNS else ("Booked" if m.get("column") == "booked" else "Your move")
+        kick = "Booked" if m.get("column") == "booked" else "Your move"
         if m.get("type") in ("paid", "gig") and m.get("value_cents"):
             kick += f" · {_money(m['value_cents'])} paid offer"
         accent = i == 0
@@ -606,18 +613,6 @@ def needs_you_block(c: Dict[str, Any]) -> str:
     if not moves:
         cards.append(f'<div style="background:#F2FBF5;border:1px solid #DCF2E3;border-radius:14px;padding:14px 16px;'
                      f'font-size:14.5px;font-weight:700;color:#14532D;">Nothing needs you today. Polly\'s on it ✓</div>')
-    if check:
-        chips = "".join(
-            f'<a href="{escape(chip_link("checkin_replied", brand_id=b.get("brand_id"), brand_name=b["brand_name"], kind=KIND), quote=True)}" '
-            f'style="display:inline-block;margin:0 6px 6px 0;padding:7px 12px;border-radius:999px;border:1px solid #D1CEC6;'
-            f'background:#FFFFFF;color:{INK};font-size:13px;font-weight:600;text-decoration:none;">{escape(b["brand_name"])}</a>'
-            for b in check)
-        cards.append(
-            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};'
-            f'border-radius:14px;margin:4px 0 0 0;"><tr><td style="padding:14px 16px;">'
-            f'<div style="font-size:14px;font-weight:700;color:{INK};">Heard from one of these?</div>'
-            f'<div style="font-size:12.5px;color:{MUTED};margin:2px 0 10px 0;">Tap it and I stop the follow-ups for that brand. Otherwise I keep going.</div>'
-            f'{chips}</td></tr></table>')
     return _section(_kicker("👋 Needs you", "only you can do these") + "".join(cards))
 
 
@@ -786,10 +781,6 @@ def subject_for(content: Dict[str, Any]) -> str:
     if paid:
         value = f" {_money(paid['value_cents'])}" if paid.get("value_cents") else ""
         return f"{paid['brand_name']} offered you{value}: your move"
-    replies = content.get("replies") or []
-    if replies:
-        return (f"{replies[0]['brand_name']} replied 💬" if len(replies) == 1
-                else f"{len(replies)} brands replied 💬")
     y = len(content.get("yesterday_pitches") or [])
     views = content.get("new_views") or []
     if y:
@@ -833,7 +824,7 @@ def brief_email(first_name: str, content: Dict[str, Any], unsubscribe_url: str =
     pre = escape(preheader_text(c))
     filler = "&#847;&zwnj;&nbsp;" * 90
     settings = f"{frontend_url()}{SETTINGS_PATH}?section=emails"
-    sections = "".join(b for b in (hero_block(c), whats_new_block(c), needs_you_block(c), done_block(c),
+    sections = "".join(b for b in (hero_block(c), whats_new_block(c), open_forms_block(c), needs_you_block(c), done_block(c),
                                    up_next_block(c), pulse_block(c)) if b)
     unsub = (f' · <a href="{escape(unsubscribe_url, quote=True)}" style="color:#9CA3AF;">Unsubscribe</a>'
              if unsubscribe_url else "")
@@ -963,7 +954,7 @@ def gather(conn, creator_id: int, now: datetime, tz_name: str, is_pro: bool,
     day_end = day_start + timedelta(days=1)
     tracker = build_tracker(conn, creator_id, now=now)
     since = last_brief_at(conn, creator_id, now)
-    return assemble(
+    content = assemble(
         tracker, local=local,
         today=autopilot_today(conn, creator_id, day_start.astimezone(timezone.utc), day_end.astimezone(timezone.utc)),
         gigs_applied=paid_gigs_applied(conn, creator_id, since) if is_pro else [],
@@ -972,6 +963,61 @@ def gather(conn, creator_id: int, now: datetime, tz_name: str, is_pro: bool,
         since=since,
         pulse=creator_pulse(conn, creator_id),
     )
+    content["open_forms"] = open_forms(conn, creator_id, local.date())
+    return content
+
+
+# Affiliate-network signups are not creator / PR forms: never list them.
+AFFILIATE_HOSTS_RE = r"(awin\.com|impact\.com|cj\.com|rakutenmarketing|partnerize|avantlink|ascendpartner|shareasale|refersion)"
+OPEN_FORMS = 3
+
+
+def _clean_url(url: str) -> str:
+    """Drop search-engine tracking params (srsltid) and a dangling '?'."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    parts = urlsplit(url.strip())
+    query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() != "srsltid"])
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+
+
+def open_forms(conn, creator_id: int, day) -> List[Dict[str, Any]]:
+    """Up to 3 published brands in the creator's niche with their own PR / influencer / ambassador form.
+
+    Rotates daily, skips brands the creator already pitched, never lists affiliate-network signups (Awin etc).
+    """
+    try:
+        from services.creator_niches import recorded_niches
+        cur = _cursor(conn)
+        cur.execute("SELECT niche, creator_niches FROM creators WHERE id = %s", (creator_id,))
+        row = cur.fetchone()
+        niches = [n.lower() for n in recorded_niches(dict(row)) if n][:3] if row else []
+        if not niches:
+            return []
+        cur.execute(
+            f"""
+            SELECT b.id, b.brand_name, b.category, b.application_form_url
+            FROM pr_brands b
+            WHERE b.status IN ('published', 'replied')
+              AND b.application_form_url ILIKE 'http%%'
+              AND b.application_form_url !~* %s
+              AND (LOWER(COALESCE(b.category, '')) = ANY(%s)
+                   OR (jsonb_typeof(b.niches) = 'array' AND EXISTS (
+                       SELECT 1 FROM jsonb_array_elements_text(b.niches) n WHERE LOWER(n) = ANY(%s))))
+              AND NOT EXISTS (SELECT 1 FROM polly_timeline_events e
+                              WHERE e.creator_id = %s AND e.brand_id = b.id AND e.event_type = 'pitch_sent')
+            ORDER BY md5(b.id::text || %s)
+            LIMIT {OPEN_FORMS}
+            """,
+            (AFFILIATE_HOSTS_RE, niches, niches, creator_id, str(day)),
+        )
+        from services.pitch_writer import clean_brand
+        return [{"brand_id": r["id"], "brand_name": clean_brand(r["brand_name"]) or r["brand_name"],
+                 "category": (r.get("category") or "").replace("_", " "), "url": _clean_url(r["application_form_url"])}
+                for r in cur.fetchall()]
+    except Exception as err:
+        print(f"[daily brief] open forms skipped creator={creator_id}: {err}")
+        _rollback(conn)
+        return []
 
 
 def creator_pulse(conn, creator_id: int) -> Optional[Dict[str, Any]]:

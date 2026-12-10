@@ -25,11 +25,11 @@ INTRO_EMAIL_AFTER = timedelta(hours=24)
 INTRO_EMAIL_WINDOW = timedelta(days=60)
 
 NUDGE_SUBJECTS = {
-    "follow_up_d4": "Any reply from {brand}?",
+    "follow_up_d4": "Time to follow up with {brand}",
     "follow_up_d10": "Last nudge for {brand}?",
-    "follow_up_d14": "{brand} went quiet — here's the next move",
-    "reply_needed": "{brand} replied — answer while they're warm",
-    "reply_interested": "{brand} is interested. Did you reply?",
+    "follow_up_d14": "{brand}: here's the next move",
+    "reply_needed": "{brand} is waiting on your answer",
+    "reply_interested": "{brand} is interested: your answer is ready",
     "pr_shipped": "Did your {brand} box arrive?",
     "content_due": "Time to film your {brand} content",
 }
@@ -52,7 +52,7 @@ PRO_LINE = (
 )
 
 EMAIL_CHIP_IDS = (
-    "checkin_replied", "checkin_quiet", "draft_followup", "checkin_not_sent",
+    "checkin_quiet", "draft_followup", "checkin_not_sent",
     "pr_arrived", "pr_not_yet", "help_reply", "line_up", "move_on", "need_idea",
     "send_draft",
 )
@@ -264,14 +264,10 @@ def kit_view_email(
         subject = f"{who} just opened your kit"
         lines = [
             f"{escape(who)} opened your Newcollab kit. That's a real look.",
-            f"Give them until <strong>{followup_at.strftime('%A')}</strong> to answer. "
-            "A bump sooner reads as pushy. I'll have the follow-up ready then.",
+            f"I'll follow up on <strong>{followup_at.strftime('%A')}</strong>, in the same thread. "
+            "A bump sooner reads as pushy.",
         ]
-        buttons = [{
-            "label": "They already replied",
-            "href": chip_link("checkin_replied", brand_id=brand_id, brand_name=brand_name if is_pro else "",
-                              kind="kit_view"),
-        }]
+        buttons = [{"label": "See my outreach", "href": chip_link("open", kind="kit_view")}]
         links = None
         if not is_pro:
             lines.append("On Pro the brand's name shows right here, and I send up to 20 brand pitches daily for you.")
@@ -290,7 +286,6 @@ def kit_view_email(
         ]
         buttons = [
             {"label": f"Draft {brand_name} follow-up", "href": chip_link("draft_followup", brand_id=brand_id, brand_name=brand_name, kind="kit_view")},
-            {"label": "They already replied", "href": chip_link("checkin_replied", brand_id=brand_id, brand_name=brand_name, kind="kit_view")},
         ]
     else:
         cat = (category or "").strip().lower()
@@ -376,7 +371,7 @@ def nudge_email(first_name: str, nudge: Dict[str, Any], unsubscribe_url: str = "
         if len(buttons) >= 3:
             break
     if not buttons:
-        buttons = [{"label": "Open Polly", "href": chip_link("checkin_replied", nudge.get("task_id"), nudge.get("brand_id"), brand, kind=key)}]
+        buttons = [{"label": "Open Polly", "href": chip_link("open", kind=key)}]
     lines = [message_html, "One tap and I'll take the next step."]
     links = None
     if key == "reply_needed" and not is_pro:

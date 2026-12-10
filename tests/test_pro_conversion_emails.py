@@ -307,7 +307,7 @@ class TestTrialJourney(unittest.TestCase):
         mail = trial_ending_email("Ana", self.ENDS, {"sent": 5, "followups": 2, "replies": 1, "kit_views": 3,
                                                      "lined_up": 4, "gmail": True})
         self.assertEqual(mail["subject"], "Your free week: 5 pitches sent")
-        self.assertIn("1 brand</strong> replied", mail["html"])
+        self.assertNotIn("replied", mail["html"])
         self.assertIn("$19/mo", mail["html"])
         self.assertIn("Cancel in Settings", mail["html"])
         self.assertIn("Manage subscription", mail["html"])

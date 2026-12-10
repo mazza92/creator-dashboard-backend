@@ -159,18 +159,8 @@ def build_context(cur, creator_id: int, first_name: str, credits_remaining: Opti
     niches = _niches(cur, creator_id)
     niche = niches[0].replace("_", " ") if niches else ""
 
-    checks = []
-    for p in pitches_to_check(cur, creator_id, now):
-        bid, name = p["brand_id"], p["brand_name"]
-        sent = _aware(p["occurred_at"])
-        checks.append({
-            "name": name,
-            "sent_label": f"Sent {DAY[sent.weekday()]}" if now - sent < timedelta(days=7) else f"Sent {sent.strftime('%b %-d')}",
-            "replied_url": chip_link("checkin_replied", brand_id=bid, brand_name=name, kind=KIND),
-            "bounced_url": one_tap_url(creator_id, "checkin_bounced", brand_id=bid, brand_name=name, kind=KIND),
-            "quiet_url": one_tap_url(creator_id, "checkin_quiet", brand_id=bid, brand_name=name, kind=KIND),
-            "gmail_url": "https://mail.google.com/mail/u/0/#search/" + quote(f'"{name}" newer_than:21d'),
-        })
+    # Dec 2026: no reply check-ins (we sell the outreach work, not replies). Always the brand-picks version.
+    checks: List[Dict[str, Any]] = []
 
     picks = []
     gig = paid_gig(cur, niches)
@@ -193,10 +183,7 @@ def build_context(cur, creator_id: int, first_name: str, credits_remaining: Opti
     waiting = brands_waiting(cur, creator_id, niches)
     pitched = pitched_last_week(cur, creator_id, now)
     variant = "checkin" if checks else "quiet"
-    if checks:
-        subject = f"Did {checks[0]['name']} reply, {first}?" if first != "there" else f"Did {checks[0]['name']} reply?"
-        preheader = "One tap to tell me, and I'll handle the next step."
-    elif gig:
+    if gig:
         subject = f"A paid UGC job and 2 brands for you, {first}" if first != "there" else "A paid UGC job and 2 brands for you"
         preheader = "Open one and Polly writes the pitch for you."
     else:
