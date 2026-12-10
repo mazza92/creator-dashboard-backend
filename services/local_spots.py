@@ -650,16 +650,28 @@ def enrich_batch(conn, limit: int = 30, *, images: Optional[Callable] = None,
     is saved, and a spot still loading is marked timed out (no photo, kept in search) so it stops blocking."""
     from concurrent.futures import ThreadPoolExecutor, wait
     cur = conn.cursor(cursor_factory=RealDictCursor)
+    # Dec 10: a spot whose site froze the whole server (huge page + regex holding the GIL) was picked again every
+    # run, since nothing got saved. Spots are now marked 'trying' before the work; a run that finds them still
+    # 'trying' an hour later gives up on them (no photo, kept in search) instead of retrying forever.
+    cur.execute("""UPDATE local_spots SET enriched_at = NOW(), updated_at = NOW(),
+                          contact_source = CASE WHEN email IS NOT NULL THEN 'open_data' ELSE 'timeout' END,
+                          contact_email = COALESCE(contact_email, LOWER(email))
+                   WHERE enriched_at IS NULL AND contact_source = 'trying' AND updated_at < NOW() - INTERVAL '1 hour'""")
+    conn.commit()
     cur.execute("""SELECT s.* FROM local_spots s
                    LEFT JOIN (SELECT local_metro, COUNT(*) AS n FROM creators WHERE local_metro IS NOT NULL
                               GROUP BY local_metro) d ON d.local_metro = s.metro
                    WHERE s.enriched_at IS NULL AND NOT s.hidden AND s.website IS NOT NULL
+                     AND s.contact_source IS DISTINCT FROM 'trying'
                    ORDER BY COALESCE(d.n, 0) DESC, (s.email IS NOT NULL) DESC, s.confidence DESC NULLS LAST
                    LIMIT %s""", (int(limit),))
     spots = [dict(r) for r in cur.fetchall()]
     stats = {"enriched": 0, "with_image": 0, "with_email": 0, "timed_out": 0}
     if not spots:
         return stats
+    cur.execute("UPDATE local_spots SET contact_source = 'trying', updated_at = NOW() WHERE id = ANY(%s)",
+                ([s["id"] for s in spots],))
+    conn.commit()
     pool = ThreadPoolExecutor(max_workers=max(1, workers))
     futures = {pool.submit(enrich_one, s, images=images, email_finder=email_finder): s for s in spots}
     done, _ = wait(futures, timeout=budget)
@@ -674,7 +686,8 @@ def enrich_batch(conn, limit: int = 30, *, images: Optional[Callable] = None,
             res = {"logo_url": None, "image_url": None, "contact_email": email,
                    "contact_source": "open_data" if email else "timeout"}
         up.execute("""UPDATE local_spots SET logo_url = %s, image_url = %s,
-                             contact_email = COALESCE(%s, contact_email), contact_source = COALESCE(%s, contact_source),
+                             contact_email = COALESCE(%s, contact_email),
+                             contact_source = COALESCE(%s, NULLIF(contact_source, 'trying')),
                              enriched_at = NOW(), updated_at = NOW() WHERE id = %s""",
                    (res["logo_url"], res["image_url"], res["contact_email"], res["contact_source"], spot["id"]))
         stats["enriched"] += 1

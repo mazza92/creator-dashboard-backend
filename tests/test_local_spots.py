@@ -198,6 +198,27 @@ class LocalSpotsTests(unittest.TestCase):
         self.assertEqual(s1["image_url"], "https://spot1.com/og.jpg")
         self.assertEqual(ls.enrich_batch(self.conn, images=images, email_finder=lambda u: "")["enriched"], 0)
 
+    def test_a_run_that_froze_is_given_up_after_an_hour(self):
+        # Simulate a run that marked its spots 'trying' and then froze (nothing saved).
+        cur = self.conn.cursor()
+        cur.execute("""UPDATE local_spots SET contact_source = 'trying', updated_at = NOW() - INTERVAL '2 hours'
+                       WHERE id IN (1, 2)""")
+        self.conn.commit()
+        calls = []
+
+        def images(url):
+            calls.append(url)
+            return {"logo_url": None, "cover_image_url": None}
+        out = ls.enrich_batch(self.conn, limit=10, images=images, email_finder=lambda u: "", workers=2)
+        self.assertFalse(any("spot1" in c or "spot2" in c for c in calls))  # never retried
+        s1, s2 = ls.load_spot(self.conn, 1), ls.load_spot(self.conn, 2)
+        self.assertIsNotNone(s2["enriched_at"])
+        self.assertEqual((s2["contact_source"], s2["contact_email"]), ("open_data", "hello@spot2.com"))
+        self.assertIsNone(s1["image_url"])
+        self.assertTrue(any("spot3" in c for c in calls))  # the others still run
+        self.assertEqual(out["enriched"], len(calls))
+        self.assertNotEqual(ls.load_spot(self.conn, 3)["contact_source"], "trying")
+
     def test_bundle_loads_once_per_version(self):
         with tempfile.NamedTemporaryFile(suffix=".jsonl.gz", delete=False) as fh:
             fh.write(gzip.compress("\n".join(json.dumps(spot(i)) for i in (10, 11)).encode()))

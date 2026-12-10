@@ -198,17 +198,17 @@ def _fetch_homepage(website: str) -> Tuple[Optional[str], Optional[str]]:
     if not url.startswith("http"):
         url = "https://" + url
     try:
-        response = requests.get(
+        from services.safe_fetch import fetch_text
+        response, text = fetch_text(
             url,
             headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"},
             timeout=FETCH_TIMEOUT,
-            allow_redirects=True,
         )
         if response.status_code in NO_RETRY_STATUS:
             return None, response.url or url
         if response.status_code >= 400:
             return None, response.url or url
-        return response.text, response.url or url
+        return text, response.url or url
     except Exception:
         return None, url
 
