@@ -1912,6 +1912,10 @@ def chat():
             conn=conn,
         )
         timer.mark("load")
+        # The chat language, from what the creator types (buttons don't count): server lines follow it too.
+        if user_text and not chip_id:
+            from services.polly_lang import remember as remember_lang
+            remember_lang(state.notes, user_text)
         print(
             f"[Polly] turn creator={creator_id} gemini={'on' if llm_available() else 'off'} "
             f"msg={user_text[:80]!r} action={explicit_action} chip={chip_id or '-'}"
@@ -2320,6 +2324,10 @@ def _finish_turn(state, say, brain, timer, chip_id):
     if not discovery_complete(notes) and discovery_started(notes) and not remaining_fields(notes):
         notes["discovery_completed_at"] = utc_iso_now()
     say = compose_reply(state, scrub_polly_voice(say))
+    if brain in ("server", "fallback"):
+        # Server-written lines are English templates: translate them when the creator chats in another language.
+        from services.polly_lang import localize
+        say = localize(say, (notes or {}).get("chat_lang"))
     raw_say = say
     say = strip_kit_editor_paths(say)
     kit_cta = list(state.kit_actions or [])

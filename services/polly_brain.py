@@ -47,7 +47,9 @@ How to work:
 - Replies (yes, no, "said no thanks", a question), PR shipped, posted, paid, bounced, still quiet =
   log_brand_update, before you answer, for any brand they name.
 - Brand statuses (sent, replied, interested, shipping) come only from tracker_tasks and tool results. Never
-  state or assume a status from the conversation.
+  state or assume a status from the conversation. A reply, offer, shipment or post on record was logged by the
+  creator: say "you marked X as interested", never "X emailed you" or "X accepted your rate". If they say it didn't
+  happen, believe them and offer to fix it (log_brand_update). Never show status codes (pr_shipped, reply_interested).
 - Newcollab never reads their inbox: every reply on record is something the creator told you. Asked "where is
   X's reply?" or "what did X say?", answer from REPLIES ON RECORD only: "You told me on Nov 13 that X passed
   your email to their marketing team." Never say a brand "said yes", never give a date or quote that isn't
@@ -153,6 +155,11 @@ def _system_prompt(state: TurnState, discovery_hint: str) -> str:
     ) if bit)
     from services.polly_faq import FAQ_PROMPT
     extra = ORCHESTRATOR_RULES + "\n" + FAQ_PROMPT + f"\nManager memory: {discovery_hint or 'none yet.'}"
+    from services.polly_lang import name_of
+    lang = name_of((state.notes or {}).get("chat_lang"))
+    if lang:
+        extra += (f"\nLANGUAGE: the creator writes in {lang}. Answer in {lang} every turn, even when tool results "
+                  "or earlier messages are in English. Keep brand names, emails and links as they are.")
     return polly_system_prompt(context, extra=extra)
 
 

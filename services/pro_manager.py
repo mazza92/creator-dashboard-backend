@@ -268,7 +268,9 @@ def board_from_facts(facts: Dict[str, Any], now: Optional[datetime] = None) -> D
     ))
 
     for b in facts.get("replies_open") or []:
-        name = b.get("brand_name") or "this brand"
+        name = b.get("brand_name") or ""
+        if not name:
+            continue  # a reply with no brand can't be written; never "Reply to this brand"
         tasks.append(_task(
             f"reply_{b.get('brand_id')}", f"Reply to {name}",
             "They said yes. I'll write the reply: your shipping details plus a rate to run the video as an ad.",
