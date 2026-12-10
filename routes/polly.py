@@ -2313,7 +2313,7 @@ def _reply_moment(state, say, task_chips, chip_id):
         or getattr(state, "reply_brand", None)
     state.notes["reply_moment_at"] = utc_iso_now()
     state.paywall_moment = {"moment": "reply"}
-    chip = {"id": "unlock_pro", "label": "Get more replies · Pro", "action": "unlock_pro"}
+    chip = {"id": "unlock_pro", "label": "Put outreach on autopilot · Pro", "action": "unlock_pro"}
     return f"{say}\n\n{persona_reply_moment(brand)}", list(task_chips) + [chip]
 
 

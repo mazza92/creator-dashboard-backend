@@ -70,7 +70,7 @@ class Reports(unittest.TestCase):
         self.assertIn("about **19 hours**", text)
         self.assertIn("**FitFo** ($300)", text)
         self.assertIn("Drunk Elephant", text)
-        self.assertIn("did any brand reply?", text)
+        self.assertNotIn("did any brand reply", text)  # Pro sells the outreach, not replies
         self.assertNotIn("No replies yet", text)
 
     def test_weekly_report_lists_followups_with_reply_buttons(self):
@@ -78,7 +78,7 @@ class Reports(unittest.TestCase):
         mail = board_email("Ana", {"report": [], "tasks": []}, followups=[
             {"brand_id": 4, "brand_name": "Kylie Cosmetics"}, {"brand_id": 5, "brand_name": "Biossance"}])
         self.assertIn("This week I follow up with", mail["html"])
-        self.assertIn("Got a reply from Kylie Cosmetics?", mail["html"])
+        self.assertIn("Heard from Kylie Cosmetics? Hold the follow-up", mail["html"])
 
     def test_headsup_email_is_retired(self):
         from services.email_policy import RETIRED

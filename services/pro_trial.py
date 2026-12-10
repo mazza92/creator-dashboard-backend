@@ -146,8 +146,8 @@ def trial_first_sent_email(first_name: str, ends_at: datetime, facts: Dict[str, 
     lines = [
         f"I just sent {_plural(len(names), 'pitch')} from your Gmail to {listed}. "
         "They're in your Sent folder, and any reply lands straight in your inbox.",
-        "If a brand is quiet, I follow up on day 4 in the same thread. That second touch is where a lot "
-        "of replies come from, and it's the step most creators skip.",
+        "If a brand is quiet, I follow up on day 4 in the same thread, so you never have to remember to. "
+        "Then I keep finding and pitching new brands every weekday.",
     ]
     if facts.get("lined_up") and facts.get("next_at"):
         lines.append(f"{_plural(facts['lined_up'], 'more pitch')} {'is' if facts['lined_up'] == 1 else 'are'} "

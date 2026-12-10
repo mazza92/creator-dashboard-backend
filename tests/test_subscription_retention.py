@@ -216,8 +216,9 @@ class PauseFirstForEarlyNoReplies(unittest.TestCase):
         from services import retention_context as rc
         out = rc.plan("no_replies", self._ctx(kit_opens_30d=4), price_hold_ok=True, pause_ok=True)
         self.assertEqual(out["offers"], ["pause"])
-        self.assertIn("4 brands opened your kit", out["headline"])
-        self.assertIn("2 to 4 weeks", out["body"])
+        self.assertIn("4 brands opened your portfolio", out["headline"])
+        self.assertNotIn("weeks", out["body"])  # no reply timelines
+        self.assertIn("Pause for a month", out["body"])
 
     def test_early_pause_is_main_offer(self):
         from services import retention_context as rc

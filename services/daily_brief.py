@@ -527,7 +527,7 @@ def hero_block(c: Dict[str, Any]) -> str:
         f'<div style="font-size:18px;font-weight:800;color:{color};">{n}</div>'
         f'<div style="font-size:12px;color:{MUTED};">{label}</div></div></td>'
         for n, label, color in ((week, "pitched this week", INK), (c.get("opened_week") or 0, "opened your kit", VIOLET),
-                                (c.get("replied_month") or 0, "replied", GREEN)))
+                                (f"~{max(1, round(week * MIN_PER_PITCH / 60))}h" if week else "0h", "saved this week", GREEN)))
     return _section(
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};'
         f'border:1px solid {LINE};border-radius:16px;"><tr><td style="padding:18px 18px 6px 18px;">{rows}{pace}</td></tr>'
@@ -615,8 +615,8 @@ def needs_you_block(c: Dict[str, Any]) -> str:
         cards.append(
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{PAPER};'
             f'border-radius:14px;margin:4px 0 0 0;"><tr><td style="padding:14px 16px;">'
-            f'<div style="font-size:14px;font-weight:700;color:{INK};">Quick check: did any of these reply?</div>'
-            f'<div style="font-size:12.5px;color:{MUTED};margin:2px 0 10px 0;">One tap and I stop following up and track the deal.</div>'
+            f'<div style="font-size:14px;font-weight:700;color:{INK};">Heard from one of these?</div>'
+            f'<div style="font-size:12.5px;color:{MUTED};margin:2px 0 10px 0;">Tap it and I stop the follow-ups for that brand. Otherwise I keep going.</div>'
             f'{chips}</td></tr></table>')
     return _section(_kicker("👋 Needs you", "only you can do these") + "".join(cards))
 

@@ -30,7 +30,7 @@ def hash_email(email):
 # Pro members who skipped the cancel flow by deleting). Pro gets the questions the cancel flow already learns from;
 # free creators get a shorter list about why the free plan didn't work for them.
 PRO_REASONS = (
-    ("no_replies", "Brands didn't reply"),
+    ("no_replies", "I wasn't getting the results I wanted"),
     ("too_expensive", "Too expensive for me"),
     ("not_using", "I wasn't using it"),
     ("found_alternative", "I found another way to get deals"),

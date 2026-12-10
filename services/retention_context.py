@@ -127,6 +127,21 @@ def _names(names: List[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else ""
 
 
+def _work_done(pitched: int, follows: int, opens: int) -> str:
+    """'Polly pitched 42 brands and sent 18 follow-ups for you: about 9 hours of outreach. 6 opened your portfolio.'"""
+    from services.pro_manager import hours_saved
+    if not pitched:
+        return "Polly is lining up your first brands now."
+    out = f"Polly pitched {_plural(pitched, 'brand')}"
+    if follows:
+        out += f" and sent {_plural(follows, 'follow-up')}"
+    hours = hours_saved(pitched, follows)
+    out += f" for you{f': about {hours} hours of outreach' if hours >= 2 else ''}."
+    if opens:
+        out += f" {_plural(opens, 'brand')} opened your portfolio."
+    return out
+
+
 def plan(reason: str, ctx: Dict[str, Any], price_hold_ok: bool, pause_ok: bool) -> Dict[str, Any]:
     """What the cancel screen says after a reason, and which offers it shows (first = main button)."""
     where = situation(ctx)
@@ -156,24 +171,20 @@ def plan(reason: str, ctx: Dict[str, Any], price_hold_ok: bool, pause_ok: bool) 
         if not ctx.get("autopilot_enabled"):
             offers.append("autopilot_on")
     elif where in ("early", "opens_no_replies") and pause_ok:
-        # Nov 2026: 7 of 8 cancels came in the first 10 days with no reply yet, and the review offer saved none of
-        # them. Replies take 2 to 4 weeks, so the main offer is a pause: no charge, the plan and brands stay, and
-        # replies to pitches already sent still reach their inbox.
-        if where == "early":
-            headline = f"It's early: Polly has sent {_plural(pitched, 'pitch', 'pitches')} so far."
-        else:
-            headline = f"{_plural(opens, 'brand')} opened your kit. Replies usually take 2 to 4 weeks."
-        body = ("Brands usually reply 2 to 4 weeks after a pitch. Instead of starting over later, pause for a month: "
-                "no charge, your plan and brands stay, and replies to the pitches already sent still reach your inbox.")
+        # Dec 2026 pivot: Pro sells the outreach done for them, never replies (brands decide, nobody controls them).
+        # The screen shows the work and the hours it saved; the main offer is a pause (no charge, everything stays).
+        headline = _work_done(pitched, follows, opens)
+        body = ("Polly keeps finding brands and pitching them for you every weekday. Need a break? Pause for a month: "
+                "no charge, your plan, brands and pitch style stay exactly as they are.")
         offers.append("pause")
         pause_ok = False  # already the main offer
     else:
         if where == "early":
-            headline = f"It's early: Polly has sent {_plural(pitched, 'pitch', 'pitches')} so far."
-            body = "Brands usually reply 2 to 4 weeks after a pitch, and Polly keeps following up."
+            headline = _work_done(pitched, follows, opens)
+            body = "Polly keeps finding brands and pitching them for you every weekday, follow-ups included."
         elif where == "opens_no_replies":
-            headline = f"{_plural(opens, 'brand')} opened your kit."
-            body = "Brands are looking. A person reviews your kit and pitch this week to turn those looks into replies."
+            headline = _work_done(pitched, follows, opens)
+            body = "A person on our team can review your portfolio and pitch this week, so every pitch shows you at your best."
         elif where == "no_opens":
             headline = f"Polly sent {_plural(pitched, 'pitch', 'pitches')}. No kit opens yet."
             body = ("That usually means the brand mix or the pitch needs a change, not more of the same. "

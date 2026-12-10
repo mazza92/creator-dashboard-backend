@@ -126,7 +126,7 @@ class RenewalTests(unittest.TestCase):
         self.assertIn("October 13", text)
         self.assertIn("**12 brands** pitched, 5 follow-ups sent", text)
         self.assertIn("**3** kit views", text)
-        self.assertIn("2–4 weeks", text)
+        self.assertNotIn("2–4 weeks", text)
         self.assertIn("**Oro**", text)
         self.assertNotIn("Extra", text)
 

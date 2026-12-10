@@ -160,7 +160,7 @@ class ContentTests(unittest.TestCase):
         self.assertNotIn("$0", html)                      # money only once it's real
         self.assertIn("Pitches sent from your Gmail", html)
         self.assertIn("Follow-ups sent", html)
-        self.assertIn("did any of these reply?", html)
+        self.assertIn("Heard from one of these?", html)
         self.assertIn("Ilia", html)
         self.assertIn("Hook of the day", html)
         self.assertIn("5 more hooks", html)
