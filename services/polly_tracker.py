@@ -460,6 +460,36 @@ def _due_note(task: Dict) -> str:
     return f", due {label}" if due <= utc_now() else f", due {label}, not yet: don't call it due"
 
 
+# Plain words for task types in Polly's context. Dec 2026: raw codes ("pr_shipped") reached a creator in a reply,
+# and tap-logged states were told back to her as things the brand had done.
+_TASK_WORDS = {
+    "checkin_24h": "check-in due",
+    "follow_up_d4": "follow-up due",
+    "follow_up_d10": "last follow-up due",
+    "follow_up_d14": "going quiet",
+    "follow_up_due": "follow-up due",
+    "pitch_sent": "pitch sent, no reply logged",
+    "reply_needed": "creator logged a reply to answer",
+    "reply_interested": "creator logged they're interested",
+    "pr_shipped": "creator logged it's shipping",
+    "content_due": "creator logged it arrived, video to post",
+    "payment_due": "payment to chase",
+}
+
+
+def _task_words(t: Dict) -> str:
+    kind = str(t.get("type") or "")
+    return _TASK_WORDS.get(kind) or kind.replace("_", " ")
+
+
+LOGGED_BY_CREATOR_RULE = (
+    "Every reply, offer, shipment, arrival, post or payment above was LOGGED BY THE CREATOR (a tap or a message). "
+    "Newcollab never sees their inbox or the brand's emails. Say \"you marked…\" or \"you told me…\", never "
+    "\"<brand> emailed you\", \"<brand> accepted your rate\" or \"<brand> shipped\". If the creator says it "
+    "didn't happen, believe them and offer to fix the record. Never show these task names or any code."
+)
+
+
 def session_context_text(context: Optional[Dict] = None) -> str:
     context = context or {}
     bits = []
@@ -476,11 +506,11 @@ def session_context_text(context: Optional[Dict] = None) -> str:
     active = context.get("active_tasks") or []
     if due:
         bits.append("Due in 24h: " + "; ".join(
-            f"{t.get('type')} {t.get('brand_name') or ''}".strip() for t in due[:5]
+            f"{_task_words(t)} {t.get('brand_name') or ''}".strip() for t in due[:5]
         ))
     if active:
         bits.append("Open tasks: " + "; ".join(
-            f"{t.get('type')} {t.get('brand_name') or ''} ({t.get('status')}{_due_note(t)})"
+            f"{_task_words(t)}: {t.get('brand_name') or ''} ({t.get('status')}{_due_note(t)})"
             for t in active[:8]
         ))
     recent = context.get("recent_timeline") or []
@@ -510,7 +540,8 @@ def session_context_text(context: Optional[Dict] = None) -> str:
         )
     if not bits:
         return "No open brand relationships yet."
-    return "TASK TRACKER (real state — reference these, do not invent):\n" + "\n".join(f"- {b}" for b in bits)
+    return ("TASK TRACKER (real state — reference these, do not invent):\n" + "\n".join(f"- {b}" for b in bits)
+            + "\n" + LOGGED_BY_CREATOR_RULE)
 
 
 def _cursor(conn):
@@ -1248,7 +1279,11 @@ def apply_lifecycle_intent(
             "Reply with your address and put a usage rate on the table now: that's how a gifted "
             "yes turns into paid."
         )
-        chips = [{"id": "paid_reply", "label": f"Write my reply to {name}", "action": "paid_reply"}]
+        # Dec 2026: an unknown brand made this "Write my reply to this brand" and the reply was written to "this
+        # brand". The chip now carries the brand, and stays generic when we don't know it.
+        known = name != "this brand"
+        chips = [{"id": "paid_reply", "label": f"Write my reply to {name}" if known else "Write my reply",
+                  "action": "paid_reply", **({"brand_id": brand_id, "brand_name": name} if known else {})}]
     elif intent == "brand_replied_rejected":
         close_tasks(conn, creator_id, ["follow_up_due", "pitch_sent", "reply_needed"], brand_id,
                     status="dropped", outcome="rejected")

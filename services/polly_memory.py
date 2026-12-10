@@ -80,6 +80,12 @@ def ensure_polly_thread_table(cursor, conn) -> None:
     _THREAD_TABLE_READY = True
 
 
+def _same_message(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    keys = set(a) | set(b)
+    keys.discard("id")
+    return all(a.get(k) == b.get(k) for k in keys) and bool((a.get("content") or "").strip())
+
+
 def _clean_message(msg: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(msg, dict):
         return None
@@ -161,8 +167,15 @@ def sanitize_thread(messages: Optional[List], suggested: Optional[List] = None) 
     cleaned = []
     for msg in messages or []:
         item = _clean_message(msg)
-        if item:
-            cleaned.append(item)
+        if not item:
+            continue
+        # Dec 2026: tapping send three times posted "…are written and waiting" three times in a row. A Polly line
+        # identical to the one just before it (text and cards) is kept once.
+        prev = cleaned[-1] if cleaned else None
+        if (prev and item["role"] == "assistant" and prev["role"] == "assistant"
+                and _same_message(prev, item)):
+            continue
+        cleaned.append(item)
     brands = []
     for row in suggested or []:
         if isinstance(row, dict) and row.get("id") and row.get("name"):

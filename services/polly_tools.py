@@ -1792,6 +1792,8 @@ def draft_brand_reply(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
                        "question, forward to the person named, or sort the delivery problem with the brand. No "
                        "template, no placeholders, and use the real brand name."}
     name = str(args.get("brand_name") or "").strip()
+    if name.lower() in ("this brand", "the brand", "brand"):
+        name = ""  # a placeholder, not a brand: never write a reply to "this brand"
     row = find_brand(state, brand_id=args.get("brand_id"), brand_name=name)
     brand_id = _int((row or {}).get("id") or args.get("brand_id"))
     brand_name = (row or {}).get("name") or name
