@@ -214,7 +214,6 @@ def build(conn, creator_id: int, first_name: str = "", reset: str = "",
         "momentum": {
             "sent": len(rows),
             "opened": sum(1 for r in rows if r.get("opened")),
-            "replied": sum(1 for r in rows if r.get("replied")),
         },
         "followup": followup(rows, now),
         "checklist": checklist(conn, creator_id, now),

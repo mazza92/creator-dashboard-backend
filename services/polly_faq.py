@@ -21,8 +21,8 @@ _FAQ: List[Tuple[str, str, str]] = [
         "brand_contact",
         r"reach out|contact me|email or (on )?(here|the app)|how will (they|i) (know|hear)|will they (email|message)",
         "If a brand picks you from a gifted list, Newcollab emails you and the status changes on "
-        "**Timeline**. You don't need to email them. For pitches you send yourself, the brand replies "
-        "to your own inbox.",
+        "**Timeline**. You don't need to email them. Pitches go out from your own email address, so "
+        "any answer lands in your own inbox.",
     ),
     (
         "timing",
@@ -60,8 +60,9 @@ _FAQ: List[Tuple[str, str, str]] = [
     (
         "replies",
         r"where (do|can|will) i see|see (if|whether) (they|the brand|brands?) repl|did they reply|how do i know if they repl",
-        "Brands reply to your own email inbox, because the pitch goes out from your address. Tell me "
-        "here when one replies and I'll update **Timeline** and write your answer.",
+        "Pitches go out from your own address, so brands answer in your own inbox. My job is the outreach: "
+        "finding brands, writing and sending pitches, and the follow-ups. If a brand writes to you, paste it "
+        "here and I'll write your answer.",
     ),
     (
         "remove_application",
@@ -84,8 +85,8 @@ _FAQ: List[Tuple[str, str, str]] = [
     (
         "what_polly_does",
         r"what (else )?can (you|polly) (do|help)|what do you (do|help with)|can you help (me )?(with )?(my )?(content|grow|posts?)",
-        "Two things. **Brand deals:** I find brands that fit you, write your pitches, track replies on "
-        "**Timeline** and help you answer. **Content:** I read your recent posts, tell you what's "
+        "Two things. **Brand deals:** I find brands that fit you, write and send your pitches, follow up, track it all on "
+        "**Timeline** and help you answer brands. **Content:** I read your recent posts, tell you what's "
         "working, and write your weekly content plan, hooks, scripts and captions, or review a post.",
     ),
     (
@@ -108,11 +109,11 @@ _COMPILED = [(key, re.compile(rf"(?i)\b(?:{rx})"), answer) for key, rx, answer i
 
 _STATUS_LINES = (
     "Timeline pitch statuses: Drafted (written, not sent) → Sent (waiting on the brand; follow-ups "
-    "day 4 and 10) → Replied (interested / question / passed) → Shipping → Content due → Posted, or "
-    "Dropped after 14 days with no reply. Open PR campaign statuses: Applied (in the applicant pool, "
+    "day 4 and 10) → In talks → Shipping → Content due → Posted, or "
+    "Dropped after the day-14 close-out. Open PR campaign statuses: Applied (in the applicant pool, "
     "brand hasn't chosen) → Picked → Done, or Not this time. A pitch is only Sent after they tap I "
-    "sent it (or Autopilot sends it); it can only show a reply after it was sent. Brand cards also "
-    "show how many creators pitched that brand in the last 30 days and when it last replied to anyone."
+    "sent it (or Autopilot sends it). Brand cards also "
+    "show how many creators pitched that brand in the last 30 days and whether it's active with creators."
 )
 
 FAQ_PROMPT = (

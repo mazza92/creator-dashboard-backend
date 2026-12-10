@@ -957,14 +957,15 @@ def daily_line(facts: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             today.append(f"🔁 {len(follows)} follow-up{'s' if len(follows) != 1 else ''} ({_bold(follows)})")
         parts.append("✉️ **Today:** " + " · ".join(today) + ".")
     if tomorrow:
-        parts.append(f"Tomorrow I follow up with {_bold(tomorrow)}. If one already replied, tap it and I'll hold it.")
+        parts.append(f"Tomorrow I follow up with {_bold(tomorrow)}. To skip one, tap it.")
     if nxt and (sent or follows or tomorrow):
         parts.append(f"Next up: {_bold(nxt, 3)}.")
     elif nxt:
         parts.append(f"✉️ **Lined up:** {_bold(nxt, 3)}. They go out from your Gmail, a few each weekday.")
     if not parts:
         return None
-    chips = [{"id": "checkin_replied", "label": f"Got a reply from {b['brand_name']}?", "action": "task_act",
+    # Dec 2026: no "Got a reply?" chips. Skipping logs a 'dropped' event, which holds the follow-up.
+    chips = [{"id": "move_on", "label": f"Skip {b['brand_name']} follow-up", "action": "task_act",
               "brand_id": b["brand_id"], "brand_name": b["brand_name"]} for b in tomorrow[:3]]
     return {"text": "\n\n".join(parts), "chips": chips}
 

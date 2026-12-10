@@ -229,11 +229,7 @@ def proof_email(first_name: str, finish_url: str, unsubscribe_url: str = "", bra
     pros, pitches = int(facts.get("pros_week") or 0), int(facts.get("pitches_week") or 0)
     crowd = (f"{pros} creators started their assistant this week. Polly sent {pitches:,} pitches for them."
              if pros >= 5 and pitches >= 100 else "")
-    if facts.get("replied"):
-        b = facts["replied"]
-        subject, headline = f"{b} replied to you", f"{b} replied. Imagine that every week"
-        lead = f"{hi}that's what one pitch does. Polly sends one to new brands every morning, and follows up."
-    elif facts.get("viewed"):
+    if facts.get("viewed"):
         b = facts["viewed"]
         subject, headline = f"{b} looked at your portfolio", f"{b} opened your portfolio"
         lead = f"{hi}brands are already checking you out. Polly makes sure they hear from you first."

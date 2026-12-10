@@ -247,8 +247,6 @@ def trial_ending_email(first_name: str, ends_at: datetime, facts: Dict[str, Any]
         done = [f"<strong>{_plural(facts['sent'], 'pitch')}</strong> sent from your Gmail"]
         if facts.get("followups"):
             done.append(_plural(facts["followups"], "follow-up"))
-        if facts.get("replies"):
-            done.append(f"<strong>{_plural(facts['replies'], 'brand')}</strong> replied")
         if facts.get("kit_views"):
             done.append(f"{_plural(facts['kit_views'], 'kit view')}")
         lines = [

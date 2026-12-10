@@ -294,23 +294,6 @@ def _log_polly_event(creator_id, event, meta=None):
     threading.Thread(target=_write, daemon=True).start()
 
 
-def _replied_chip_from_tracker(tracker):
-    """One-tap 'X replied' for the oldest open follow-up, so outcomes get logged."""
-    for task in (tracker or {}).get("active_tasks") or []:
-        if (task.get("type") or "") != "follow_up_due" or not task.get("brand_id"):
-            continue
-        name = task.get("brand_name") or "They"
-        return {
-            "id": "checkin_replied",
-            "label": f"Got a reply from {name}?",
-            "action": "task_act",
-            "task_id": task.get("id"),
-            "brand_id": task.get("brand_id"),
-            "brand_name": task.get("brand_name"),
-        }
-    return None
-
-
 def _pipeline_proof(tracker):
     """(distinct brands that opened the kit, pitches sent) from recent tracker events."""
     events = (tracker or {}).get("recent_timeline") or []
@@ -1520,10 +1503,7 @@ def bootstrap():
             if credit_open
             else starters_for(notes, top_brand=top_name)
         )
-        replied = _replied_chip_from_tracker(tracker)
-        if replied and not any((s or {}).get("id") == "checkin_replied" for s in starters):
-            starters = list(starters)
-            starters.insert(1 if starters else 0, replied)
+        # Dec 2026: no "Got a reply from X?" starter. We never ask creators whether a brand replied.
         empty_thread = not (thread.get("messages") or [])
         auto_action = None
         if empty_thread:
@@ -2086,12 +2066,11 @@ def first_batch_say(first_name, items, balance=None):
     names = ", ".join(f"**{i.get('brand_name')}**" for i in items if i.get("brand_name"))
     hi = f"{first_name}, " if first_name else ""
     free = not (balance or {}).get("is_unlimited")
-    lead = (f"{hi}I picked the {n} brands most likely to answer a creator like you and wrote "
+    lead = (f"{hi}I picked the {n} brands that best fit a creator like you and wrote "
             f"{'your ' + str(n) + ' free pitches' if free else 'a pitch for each'}: {names}.")
     if any(i.get("needs_location") for i in items):
         return lead + "\n\nTell me your city and country first, so each pitch says where to ship."
-    return (lead + "\n\nSend them from your Gmail in one tap. Replies land in your own inbox, and if a brand "
-            "doesn't answer I follow up for you on day 4 and day 10.")
+    return (lead + "\n\nSend them from your Gmail in one tap, and I follow up for you on day 4 and day 10.")
 
 
 def _batch_chip(brands, balance):

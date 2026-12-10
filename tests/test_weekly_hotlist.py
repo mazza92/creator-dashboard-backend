@@ -88,7 +88,7 @@ class Hotlist(unittest.TestCase):
 
     def test_pro_gets_autopilot_line_and_batch(self):
         msg = self.run_msg([1, 2, 3, 4], is_pro=True)
-        self.assertEqual(msg["hotlist"]["pro_line"], "Last week Autopilot: 5 pitches sent · 1 reply")
+        self.assertEqual(msg["hotlist"]["pro_line"], "Last week Autopilot: 5 pitches sent")
         self.assertEqual(msg["task_chips"][0]["brand_ids"], [1, 2, 3])
 
     def test_survives_thread_sanitizer(self):

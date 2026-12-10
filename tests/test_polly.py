@@ -626,7 +626,8 @@ class PersonaTests(unittest.TestCase):
             scrape={"primary_niche": "beauty"},
             notes={"active_pain": {"code": "no_replies"}},
         )
-        self.assertIn("reply", say.lower())
+        self.assertNotIn("reply rate", say.lower())
+        self.assertIn("follow up", say.lower())
         self.assertIn("rates", say.lower())
         self.assertNotIn("after that", say.lower())
         ask = persona_ask_brand()

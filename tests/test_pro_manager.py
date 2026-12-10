@@ -134,10 +134,10 @@ class RenewalTests(unittest.TestCase):
         renews = datetime(2026, 10, 13, tzinfo=timezone.utc)
         self.assertEqual(renewal_lines({"pitched": 0, "kit_views": 2}, renews, ["Glow Co"]), [])
 
-    def test_replies_point_at_the_paid_ask(self):
+    def test_renewal_recap_never_counts_replies(self):
         lines = renewal_lines({"pitched": 8, "replies": 1, "kit_views": 1},
                               datetime(2026, 10, 13, tzinfo=timezone.utc), [])
-        self.assertTrue(any("1 reply" in l and "paid usage" in l for l in lines))
+        self.assertFalse(any("repl" in l.lower() for l in lines))
 
 
 class PaidAskTemplateTests(unittest.TestCase):

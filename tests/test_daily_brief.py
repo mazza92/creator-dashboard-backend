@@ -160,7 +160,8 @@ class ContentTests(unittest.TestCase):
         self.assertNotIn("$0", html)                      # money only once it's real
         self.assertIn("Pitches sent from your Gmail", html)
         self.assertIn("Follow-ups sent", html)
-        self.assertIn("Heard from one of these?", html)
+        self.assertNotIn("Heard from one of these?", html)  # Dec 2026: no reply check-ins
+        self.assertNotIn("replied", html)
         self.assertIn("Ilia", html)
         self.assertIn("Hook of the day", html)
         self.assertIn("5 more hooks", html)
@@ -310,7 +311,7 @@ class BudgetTests(unittest.TestCase):
     def test_transactional_always_allowed(self):
         for h in (1, 20, 40, 60, 80, 100, 120):
             self.sent("niche_gifting", h)
-        for kind in ("trial_ending", "checkout_recovery", "autopilot_paused", "founder_note"):
+        for kind in ("checkout_recovery", "autopilot_paused", "founder_note"):
             self.assertEqual(self.check(kind), (True, "transactional"))
             self.assertEqual(self.check(kind, pro=False), (True, "transactional"))
 
@@ -446,7 +447,7 @@ class BriefDbTests(unittest.TestCase):
     def test_pro_gets_one_brief_at_7am_and_free_default_is_weekly(self):
         out = self.run_cron(TUE)
         self.assertEqual([s[0] for s in self.sent], ["pro@x.co"])
-        self.assertEqual(self.sent[0][1], "Glow Co replied 💬")
+        self.assertEqual(self.sent[0][1], "Glow Co is waiting on you")  # never "replied" in a subject
         self.assertEqual(out["counts"], {"sent": 1})
         self.assertEqual(self.log(), [(1, True, None, 20261110)])
 
@@ -614,3 +615,24 @@ class RouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenFormsTests(unittest.TestCase):
+    def test_block_lists_forms_with_direct_links(self):
+        from services import daily_brief as db
+        html = db.open_forms_block({"open_forms": [
+            {"brand_id": 1, "brand_name": "Kyte Baby", "category": "baby", "url": "https://kytebaby.com/pages/influencers"},
+            {"brand_id": 2, "brand_name": "Wild One", "category": "", "url": "https://wildone.com/pages/become-an-ambassador"}]})
+        self.assertIn("Open PR forms", html)
+        self.assertIn('href="https://kytebaby.com/pages/influencers"', html)
+        self.assertIn("Wild One", html)
+        self.assertEqual(db.open_forms_block({}), "")
+
+    def test_affiliate_networks_are_excluded_and_tracking_params_dropped(self):
+        import re
+        from services import daily_brief as db
+        for url in ("https://ui.awin.com/x", "https://app.impact.com/y", "https://public.cj.com/z"):
+            self.assertTrue(re.search(db.AFFILIATE_HOSTS_RE, url, re.I), url)
+        self.assertFalse(re.search(db.AFFILIATE_HOSTS_RE, "https://www.dermalogica.com/pages/influencer", re.I))
+        self.assertEqual(db._clean_url("https://a.com/affiliate.html?srsltid=abc"), "https://a.com/affiliate.html")
+        self.assertEqual(db._clean_url("https://a.com/x?ref=1&srsltid=2"), "https://a.com/x?ref=1")

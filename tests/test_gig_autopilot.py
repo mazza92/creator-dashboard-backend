@@ -73,12 +73,14 @@ class Reports(unittest.TestCase):
         self.assertNotIn("did any brand reply", text)  # Pro sells the outreach, not replies
         self.assertNotIn("No replies yet", text)
 
-    def test_weekly_report_lists_followups_with_reply_buttons(self):
+    def test_weekly_report_lists_followups_without_reply_buttons(self):
         from services.pro_manager import board_email
         mail = board_email("Ana", {"report": [], "tasks": []}, followups=[
             {"brand_id": 4, "brand_name": "Kylie Cosmetics"}, {"brand_id": 5, "brand_name": "Biossance"}])
         self.assertIn("This week I follow up with", mail["html"])
-        self.assertIn("Heard from Kylie Cosmetics? Hold the follow-up", mail["html"])
+        self.assertIn("Kylie Cosmetics", mail["html"])
+        self.assertNotIn("replied", mail["html"])
+        self.assertNotIn("Heard from", mail["html"])
 
     def test_headsup_email_is_retired(self):
         from services.email_policy import RETIRED

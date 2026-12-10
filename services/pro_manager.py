@@ -200,9 +200,6 @@ def report_lines(last: Dict[str, Any], ahead: Dict[str, Any], pro: bool) -> List
     lines.append(sent + ".")
     if last.get("kit_names"):
         lines.append(f"👀 **Kit opened by:** {_named(last['kit_names'], len(last['kit_names']))}.")
-    if last.get("reply_names"):
-        lines.append(f"💬 **Replies:** {_named(last['reply_names'], len(last['reply_names']))}. "
-                     + ("Your answer is on the list below." if pro else "Ask me and I'll write your answer."))
     if pro:
         lined, per_day = int(ahead.get("lined_up") or 0), int(ahead.get("per_day") or 0)
         if ahead.get("gmail_missing"):
@@ -421,15 +418,13 @@ def board_email(first_name: str, board: Dict[str, Any], unsubscribe_url: str = "
         # Replaces the per-brand "Tomorrow I follow up with ..." emails: the week's follow-ups in one place.
         names = ", ".join(f"<strong>{escape(f['brand_name'])}</strong>" for f in followups[:6])
         more = len(followups) - 6
-        lines.append(f"🔁 This week I follow up with {names}{f' and {more} more' if more > 0 else ''}. "
-                     "If one already replied, tap it and I'll hold that follow-up.")
+        lines.append(f"🔁 This week I follow up with {names}{f' and {more} more' if more > 0 else ''}, "
+                     "each in the same thread.")
     if left:
         items = "".join(f"<li style=\"margin:0 0 6px 0;\">{escape(t['label'])}</li>" for t in left[:6])
         lines.append(f"For you this week:<ul style=\"margin:8px 0 0 18px;padding:0;\">{items}</ul>")
     lines.append("Every weekday I send new pitches from your Gmail and follow up in the same thread.")
-    buttons = [{"label": f"Heard from {f['brand_name']}? Hold the follow-up", "href": chip_link(
-        "checkin_replied", brand_id=f.get("brand_id"), brand_name=f["brand_name"], kind="monday_board")}
-        for f in followups[:3]]
+    buttons = []
     if open_href:
         buttons.append({"label": "Open my weekly report", "href": open_href})
     return {"subject": subject, "html": render_email(first_name, subject, lines, buttons, unsubscribe_url)}
@@ -487,7 +482,6 @@ def renewal_lines(counts: Dict[str, int], renews_at: datetime, next_brands: List
     pitched = int(counts.get("pitched") or 0)
     followups = int(counts.get("followups") or 0)
     views = int(counts.get("kit_views") or 0)
-    replies = int(counts.get("replies") or 0)
     gigs = gigs or []
     if not pitched and not gigs:
         return []
@@ -504,9 +498,6 @@ def renewal_lines(counts: Dict[str, int], renews_at: datetime, next_brands: List
         who = f": {_named(kit_names or [], views)}" if kit_names else ""
         lines.append(f"👀 **{views}** kit view{'s' if views != 1 else ''} from brands{who}. "
                      "A view means they're considering you.")
-    if replies:
-        lines.append(f"💬 **{_plural(replies, 'reply', 'replies')}** logged. Tap any yes and I'll write your answer "
-                     "and the paid usage ask.")
     if counts.get("paid"):
         lines.append(f"💰 **{_plural(int(counts['paid']), 'paid deal')}** landed.")
     if next_brands:

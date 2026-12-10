@@ -87,8 +87,8 @@ def followup_ready_email(first_name: str, brands: List[Dict[str, Any]], now: Opt
         lines.append(f"<strong>{escape(o.get('brand_name') or 'A brand')}</strong> opened your kit after your pitch. "
                      "That's the best moment for a short follow-up.")
     else:
-        lines.append(f"You pitched <strong>{escape(name)}</strong> {days} days ago and there's no reply yet, which "
-                     "is normal: brand inboxes are busy. A short, friendly follow-up keeps you on their radar.")
+        lines.append(f"You pitched <strong>{escape(name)}</strong> {days} days ago. Brand inboxes are busy, "
+                     "so a short, friendly follow-up in the same thread keeps you on their radar.")
     if len(brands) > 1:
         others = ", ".join(escape(b.get("brand_name") or "") for b in brands[1:4])
         lines.append(f"Also ready: {others}.")

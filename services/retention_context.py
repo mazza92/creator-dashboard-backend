@@ -190,8 +190,8 @@ def plan(reason: str, ctx: Dict[str, Any], price_hold_ok: bool, pause_ok: bool) 
             body = ("That usually means the brand mix or the pitch needs a change, not more of the same. "
                     "A person reviews both this week.")
         else:
-            headline = f"{_plural(replies, 'brand')} replied in the last 30 days."
-            body = "Open Polly and she'll write your answers."
+            headline = _work_done(pitched, follows, opens)
+            body = "A person on our team can review your portfolio and pitch this week."
         offers.append("outreach_review")
     if pause_ok:
         offers.append("pause")

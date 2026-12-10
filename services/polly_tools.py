@@ -493,8 +493,6 @@ def draft_pitch(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
         if unlocks_at:
             state.final_say = persona_followup_too_early(brand_name, unlocks_at)
             state.add_chips([
-                {"id": "checkin_replied", "label": f"Got a reply from {brand_name}?", "action": "task_act",
-                 "brand_id": brand_id, "brand_name": brand_name},
                 {"id": "line_up", "label": "Pitch another brand", "action": "suggest_brands",
                  "skip_discovery": True, "deal": "gifted"},
             ])
@@ -1426,7 +1424,7 @@ def log_brand_update(state: TurnState, args: Dict[str, Any]) -> Dict[str, Any]:
                            "'pitched' (no reply yet). Say sorry for the confusion in one line, nothing else changed."}
     if intent in _REPLY_KINDS and outgoing_email_text(state.user_text, (brand or {}).get("name")):
         state.add_chips([
-            {"id": "reply_sent", "label": "I sent this reply", "action": "task_act",
+            {"id": "reply_sent", "label": "I sent this one", "action": "task_act",
              "brand_id": (brand or {}).get("id"), "brand_name": (brand or {}).get("name")},
         ])
         return {
@@ -2174,11 +2172,12 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "get_pitch_status",
         "description": "Read where things stand with a brand (or all brands): status (Drafted, Sent, "
-                       "Replied, Shipping, Content due, Posted, Dropped; Applied / Picked / Not this time "
+                       "In talks, Shipping, Content due, Posted, Dropped; Applied / Picked / Not this time "
                        "for open PR campaigns), who acts next, and brand signals (how many creators "
-                       "pitched it in the last 30 days, when it last replied to anyone, whether it opened "
-                       "their kit). Use for 'did X reply', 'what's happening with X', 'where are my "
-                       "pitches', 'should I follow up'. Only state what it returns.",
+                       "pitched it in the last 30 days, whether it's active with creators, whether it opened "
+                       "their kit). Use for 'what's happening with X', 'where are my "
+                       "pitches', 'should I follow up'. Only state what it returns. Newcollab never knows "
+                       "whether a brand replied: never say it did or didn't, and never ask.",
         "parameters": _obj({"brand_name": {**_STR, "description": "Omit for an overview of all brands"},
                             "brand_id": _INT}),
         "handler": get_pitch_status,

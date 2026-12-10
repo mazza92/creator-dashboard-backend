@@ -1926,7 +1926,7 @@ def cold_brand_chips(brand: Optional[Dict] = None, alternatives: Optional[List[D
     if not chips:
         chips.append({
             "id": "line_up",
-            "label": "Show brands that reply",
+            "label": "Show brands that fit me",
             "action": "suggest_brands",
             "skip_discovery": True,
             "deal": "gifted",

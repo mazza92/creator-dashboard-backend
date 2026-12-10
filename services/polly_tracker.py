@@ -85,29 +85,30 @@ EVENT_ICONS = {
 }
 
 NUDGE_COPY = {
+    # Dec 2026: no "did they reply?" asks. We sell the outreach work; the check-in is about the next step we do.
     "checkin_24h": (
-        "Got any reply from **{brand}** since you contacted them? "
-        "Tap what happened and I'll take the next step."
+        "Your pitch to **{brand}** is out. I'll have the follow-up ready on day 4. "
+        "If the email bounced or you didn't send it, tap it and I'll fix it."
     ),
     "follow_up_d4": (
-        "Quick pulse on **{brand}** — it's been a few days. "
-        "Any reply, a bounce, or still quiet? Tap what happened and I'll take the next step."
+        "Day 4 on **{brand}**: your follow-up is ready to write. "
+        "Want me to draft it? If the email bounced or you didn't send it, tap it and I'll fix it."
     ),
     "follow_up_d10": (
-        "Ok last one for **{brand}**. Day 10, still quiet. I'd send one more nudge "
+        "Ok last one for **{brand}**. Day 10. I'd send one more nudge "
         "with a fresh piece of content attached — brands respond to new value. "
         "Try it, or shall we move on?"
     ),
     "follow_up_d14": (
-        "**{brand}** stayed quiet. That's on them, not you. I'm marking it dropped "
+        "**{brand}** got your pitch and two follow-ups. That outreach is done. I'm closing it out "
         "and we can line up brands that are actually recruiting. Want me to pull them?"
     ),
     "reply_needed": (
-        "Quick nudge — **{brand}** replied and speed matters here. Brands cool off fast. "
-        "Want me to help you craft the reply?"
+        "Quick nudge on **{brand}**: speed matters once a brand's talking to you. "
+        "Want me to help you write your answer?"
     ),
     "reply_interested": (
-        "**{brand}** is interested. Did you reply yet? Send your address and put a usage rate on the table "
+        "**{brand}** is interested. Send your address and put a usage rate on the table "
         "while they're keen. Interested brands go cold in a few days."
     ),
     "pr_shipped": (
@@ -122,18 +123,16 @@ NUDGE_COPY = {
 
 NUDGE_CHIPS = {
     "checkin_24h": [
-        {"id": "checkin_quiet", "label": "Still quiet", "action": "task_act"},
-        {"id": "checkin_replied", "label": "I heard back", "action": "task_act"},
+        {"id": "checkin_quiet", "label": "Keep the follow-up on", "action": "task_act"},
         {"id": "checkin_bounced", "label": "Email bounced", "action": "task_act"},
-        {"id": "checkin_passed", "label": "They passed", "action": "task_act"},
         {"id": "checkin_not_sent", "label": "I never sent it", "action": "task_act"},
+        {"id": "move_on", "label": "Stop following up", "action": "task_act"},
     ],
     "follow_up_d4": [
-        {"id": "checkin_quiet", "label": "Still quiet — draft follow-up", "action": "task_act"},
-        {"id": "checkin_replied", "label": "I heard back", "action": "task_act"},
+        {"id": "checkin_quiet", "label": "Draft the follow-up", "action": "task_act"},
         {"id": "checkin_bounced", "label": "Email bounced", "action": "task_act"},
-        {"id": "checkin_passed", "label": "They passed", "action": "task_act"},
         {"id": "checkin_not_sent", "label": "I never sent it", "action": "task_act"},
+        {"id": "move_on", "label": "Stop following up", "action": "task_act"},
     ],
     "follow_up_d10": [
         {"id": "draft_followup", "label": "Draft final nudge", "action": "generate_pitch", "is_followup": True},
@@ -144,12 +143,12 @@ NUDGE_CHIPS = {
         {"id": "line_up_more", "label": "Show me more options", "action": "suggest_brands"},
     ],
     "reply_needed": [
-        {"id": "help_reply", "label": "Help me reply", "action": "chat"},
+        {"id": "help_reply", "label": "Help me answer", "action": "chat"},
         {"id": "snooze_24h", "label": "I got it, hang on", "action": "task_act"},
     ],
     "reply_interested": [
-        {"id": "paid_reply", "label": "Write my reply", "action": "paid_reply"},
-        {"id": "reply_sent", "label": "I already replied", "action": "task_act"},
+        {"id": "paid_reply", "label": "Write my answer", "action": "paid_reply"},
+        {"id": "reply_sent", "label": "Done, I answered", "action": "task_act"},
     ],
     "pr_shipped": [
         {"id": "pr_arrived", "label": "Yes arrived", "action": "task_act"},
@@ -535,7 +534,7 @@ def session_context_text(context: Optional[Dict] = None) -> str:
         bits.insert(
             0,
             f"CHECK-IN DUE: {checkin_ask(due_check.get('brand_name'))} "
-            "(replied / quiet / bounced / passed / never sent). Do not assume it was sent. "
+            "(follow-up / bounced / never sent / stop). Never ask whether the brand replied. Do not assume it was sent. "
             "Do not draft a follow-up unless they ask or the day-4 deadline has hit.",
         )
     if not bits:
@@ -938,9 +937,9 @@ def portfolio_view_alert(brand_name: str, brand_id: Optional[int] = None,
             ),
             "chips": [
                 {
-                    "id": "checkin_replied",
-                    "label": f"Got a reply from {name}?",
-                    "action": "task_act",
+                    "id": "line_up",
+                    "label": "Line up more brands",
+                    "action": "suggest_brands",
                     "brand_id": brand_id,
                     "brand_name": name,
                 }
@@ -1252,8 +1251,8 @@ def apply_lifecycle_intent(
         record_pitch_sent(conn, creator_id, brand_row, drafted=False)
         action = "pitch_sent+followups"
         say_hint = (
-            f"Logged. **{name}** is on the board — I'll nudge you day 4 if they're quiet, "
-            "day 10 for a last bump, then we move on."
+            f"Logged. **{name}** is on the board. Follow-up on day 4, "
+            "a last bump on day 10, then we move on."
         )
     elif intent == "brand_replied_interested":
         close_tasks(conn, creator_id, ["follow_up_due", "pitch_sent"], brand_id, outcome="success")
@@ -1270,26 +1269,26 @@ def apply_lifecycle_intent(
             )
         add_event(
             conn, creator_id, "brand_replied_interested",
-            f"Reply: interested · {name}",
+            f"Interested · {name}",
             brand_id=brand_id, task_id=tid, event_data=reply_data,
         )
         action = "interested+awaiting_pr"
         say_hint = (
             f"Logged: **{name}** is interested. I'll track the PR. "
-            "Reply with your address and put a usage rate on the table now: that's how a gifted "
+            "Send your address and put a usage rate on the table now: that's how a gifted "
             "yes turns into paid."
         )
         # Dec 2026: an unknown brand made this "Write my reply to this brand" and the reply was written to "this
         # brand". The chip now carries the brand, and stays generic when we don't know it.
         known = name != "this brand"
-        chips = [{"id": "paid_reply", "label": f"Write my reply to {name}" if known else "Write my reply",
+        chips = [{"id": "paid_reply", "label": f"Write my answer to {name}" if known else "Write my answer",
                   "action": "paid_reply", **({"brand_id": brand_id, "brand_name": name} if known else {})}]
     elif intent == "brand_replied_rejected":
         close_tasks(conn, creator_id, ["follow_up_due", "pitch_sent", "reply_needed"], brand_id,
                     status="dropped", outcome="rejected")
         add_event(
             conn, creator_id, "brand_replied_rejected",
-            f"Reply: passed · {name}",
+            f"Passed · {name}",
             brand_id=brand_id, event_data=reply_data,
         )
         action = "rejected"
@@ -1311,11 +1310,11 @@ def apply_lifecycle_intent(
         )
         add_event(
             conn, creator_id, "brand_replied_question",
-            f"Reply: they asked a question · {name}",
+            f"Question to answer · {name}",
             brand_id=brand_id, task_id=tid, event_data=reply_data,
         )
         action = "reply_needed"
-        say_hint = f"**{name}** asked something — reply inside 24h. Want help drafting it?"
+        say_hint = f"**{name}** asked something. Answer inside 24h. Want help drafting it?"
         chips = NUDGE_CHIPS["reply_needed"]
     elif intent == "pr_shipped":
         close_tasks(conn, creator_id, ["pr_shipped"], brand_id, status="in_progress")
@@ -1752,9 +1751,9 @@ def _stage_label(task: Dict, latest: Dict) -> str:
         return "Content due"
     if t == "follow_up_due" and st in OPEN_STATUSES:
         wave = (task.get("metadata") or {}).get("wave") or 4
-        return f"Awaiting reply · day {wave} follow-up"
+        return f"Pitched · day {wave} follow-up"
     if t == "reply_needed":
-        return "Needs your reply"
+        return "Your turn to answer"
     if t == "pr_shipped" or t == "pr_received":
         return "PR in transit" if t == "pr_shipped" else "PR arrived"
     if t == "campaign_applied" and st in OPEN_STATUSES:
@@ -2033,7 +2032,7 @@ def apply_task_chip(
 
     if chip_id == "reply_sent":
         close_tasks(conn, creator_id, ["reply_needed"], brand_id, outcome="success")
-        add_event(conn, creator_id, "creator_replied", f"Replied · {name}", brand_id=brand_id)
+        add_event(conn, creator_id, "creator_replied", f"Answered · {name}", brand_id=brand_id)
         return {"ok": True, "route": "chat",
                 "say": f"Nice. I'll check whether your **{name}** box ships in about a week."}
 
@@ -2165,8 +2164,8 @@ def apply_task_chip(
                 "ok": True,
                 "route": "chat",
                 "say": (
-                    f"Too soon to chase **{name}** — most PR inboxes need a few days. "
-                    "I'll nudge you on day 4 if they're still quiet. "
+                    f"Too soon to chase **{name}**. Most PR inboxes need a few days. "
+                    "I'll have the follow-up ready on day 4. "
                     "Want me to line up the next brand in the meantime?"
                 ),
                 "chips": [
@@ -2471,8 +2470,8 @@ def morning_brief(context: Optional[Dict], first_name: Optional[str] = None) -> 
             checkin_ask(p_name)
             if early
             else (
-                f"Quick pulse on **{p_name}**. "
-                "Reply, bounce, passed, still quiet, or never sent — tap it and I'll move."
+                f"Day 4 on **{p_name}**: your follow-up is ready to write. "
+                "Bounced or never sent? Tap it and I'll fix it."
             )
         )
         chips = checkin_chips(

@@ -10,7 +10,7 @@ from services import upgrade_reasons as U
 class Compose(unittest.TestCase):
     def test_reply_leads(self):
         r = U.compose("reply", brand="Kosas", matched=24, niche="beauty", trial=True)
-        self.assertEqual(r["headline"], "Kosas replied. Let's line up more like them.")
+        self.assertEqual(r["headline"], "Things are moving with Kosas. Let's line up more like them.")
         self.assertIn("I've found 24 more that fit your beauty content", r["reason"])
         self.assertEqual(r["price"], "7 days free, then $19/mo. Cancel anytime.")
         self.assertEqual(r["cta"], "Let Polly take over")

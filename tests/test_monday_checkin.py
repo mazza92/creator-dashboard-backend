@@ -30,17 +30,15 @@ def _render(ctx):
         unsubscribe_url="u", preferences_url="p", subject=ctx["subject_override"], **ctx)
 
 
-def test_pitched_last_week_gets_the_checkin():
+def test_pitched_last_week_gets_brand_picks_not_a_reply_checkin():
+    """Dec 2026: we sell the outreach, not replies. No 'Did X reply?' check-in, ever."""
     ctx = _ctx()
-    assert ctx["variant"] == "checkin"
-    assert ctx["subject_override"] == "Did Saltwell Skin reply, Maya?"
-    assert [c["name"] for c in ctx["checks"]] == ["Saltwell Skin", "Kindle Candle Co"]
+    assert ctx["variant"] == "quiet" and ctx["checks"] == []
+    assert "reply" not in ctx["subject_override"].lower()
     html = _render(ctx)
-    for text in ("how did last week's pitches go", "They replied", "Email bounced", "No reply yet",
-                 "Check in Gmail", "Glowly", "PAID UGC", "Open my pitch", "2 of 3 free pitches left",
-                 "41", "Put Polly on Autopilot", "$19/mo"):
+    for text in ("Glowly", "PAID UGC", "Open my pitch", "2 of 3 free pitches left", "41", "$19/mo"):
         assert text in html, text
-    assert "Reply Chance" not in html and "Start 7 days free" not in html
+    assert "They replied" not in html and "No reply yet" not in html
 
 
 def test_quiet_week_leads_with_brands_and_trial_when_eligible():
@@ -64,7 +62,7 @@ def test_brand_picks_come_from_thanos():
 
     cur = mock.MagicMock()
     cur.fetchall.side_effect = [[{"brand_id": 5}], [{"id": 2}]]  # unlocked brands, then brands that pay
-    cards = [{"id": 1, "brand_name": "Glowly", "reply_band": "high", "reply_reason": "3 creators your size heard back",
+    cards = [{"id": 1, "brand_name": "Glowly", "reply_band": "high", "reply_reason": "Works with creators like you",
               "thanos_level": 0},
              {"id": 2, "brand_name": "Payco", "reply_band": "new", "thanos_level": 0}]
     with mock.patch("services.thanos.rank", return_value=Ranking(brands=cards)) as rank:
@@ -72,7 +70,7 @@ def test_brand_picks_come_from_thanos():
     args, kwargs = rank.call_args
     assert args[1] == 7 and kwargs["surface"] == "checkin" and kwargs["n"] == 2 and kwargs["exclude_ids"] == [5]
     assert [p["id"] for p in picks] == [1, 2]
-    assert (picks[0]["badge"], picks[0]["line"]) == ("REPLIES", "3 creators your size heard back")
+    assert (picks[0]["badge"], picks[0]["line"]) == ("ACTIVE", "Works with creators like you")
     assert picks[1]["badge"] == "GIFTS + PAYS"
 
 

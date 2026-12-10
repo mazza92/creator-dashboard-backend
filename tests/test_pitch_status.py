@@ -77,15 +77,15 @@ class ViewTests(unittest.TestCase):
         lines = signal_lines({"pitched_30d": 8, "last_reply_at": NOW - timedelta(days=3),
                               "kit_viewed_at": NOW - timedelta(days=1)}, "sent", now=NOW)
         self.assertEqual(lines, ["Opened your kit yesterday", "Pitched by 8 creators in the last 30 days",
-                                 "Brand last replied to a creator 3 days ago"])
+                                 "Active with creators recently"])
 
     def test_single_pitcher_is_not_a_signal(self):
         self.assertEqual(signal_lines({"pitched_30d": 1}, "sent", now=NOW), [])
 
     def test_no_reply_line_needs_sample(self):
+        # Dec 2026: creators never see a "no replies" line.
         self.assertEqual(signal_lines({"pitched_90d": 2}, "sent", now=NOW), [])
-        self.assertIn("No replies to creators on Newcollab yet",
-                      signal_lines({"pitched_90d": 5}, "sent", now=NOW))
+        self.assertEqual(signal_lines({"pitched_90d": 5}, "sent", now=NOW), [])
 
     def test_applicants_only_for_open_roster(self):
         sig = {"roster_open": True, "applicants": 14, "pitched_30d": 3}

@@ -87,13 +87,13 @@ def compose(lead: str, *, brand: Optional[str] = None, hot: Optional[List[str]] 
     content = f"your {niche} content" if niche else "your content"
     more = max(0, matched - (2 if lead == "hot" else 0))
     if lead == "reply" and brand:
-        headline = f"{brand} replied. Let's line up more like them."
-        reason = (f"Brands that answer creators your size are the ones to chase. I've found {matched} more that fit "
-                  f"{content}." if matched else "Brands that answer creators your size are the ones to chase.")
+        headline = f"Things are moving with {brand}. Let's line up more like them."
+        reason = (f"Brands that work with creators your size are the ones to chase. I've found {matched} more that fit "
+                  f"{content}." if matched else "Brands that work with creators your size are the ones to chase.")
     elif lead == "kit_view" and brand:
         headline = f"{brand} just opened your portfolio."
-        reason = (f"Brands that look usually reply. I've found {matched} more brands that fit {content}."
-                  if matched else "Brands that look usually reply. Let's keep them coming.")
+        reason = (f"A brand that looks is deciding. I've found {matched} more brands that fit {content}."
+                  if matched else "A brand that looks is deciding. Let's keep them coming.")
     elif lead == "hot" and hot:
         pair = _both(hot)
         verb = "is" if len(hot[:2]) == 1 else "are"

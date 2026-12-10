@@ -25,13 +25,13 @@ REPLY_WINDOW = timedelta(days=30)
 GIFT_WINDOW = timedelta(days=60)
 KIT_WINDOW = timedelta(days=30)
 POSITIVE = ("brand_replied_interested", "brand_replied_question")
-STAGES = (("discover", "Discover"), ("pitch", "Pitch"), ("reply", "Reply"), ("negotiation", "Negotiation"),
+STAGES = (("discover", "Discover"), ("pitch", "Pitch"), ("reply", "In talks"), ("negotiation", "Negotiation"),
           ("won", "Won"))
 NEXT_ACTION = {
     "discover": "Approve your first pitches and I'll start sending.",
-    "pitch": "Kit opens come first. When a brand opens yours, check your inbox and tell me if they wrote.",
-    "reply": "Answer within a day: tell me what they said and I'll draft your reply.",
-    "negotiation": "Agree what you'll make and your rate. I can draft the rate reply.",
+    "pitch": "Kit opens come first. I follow up on day 4 and keep lining up new brands.",
+    "reply": "Paste what they wrote and I'll draft your answer.",
+    "negotiation": "Agree what you'll make and your rate. I can draft your rate email.",
     "won": "Deliver, then log it in the Tracker so I can find you more like it.",
 }
 INBOX_LABEL = {"creator": "Creator team inbox", "marketing": "Marketing inbox", "pr": "PR inbox",
@@ -145,9 +145,9 @@ def evidence(conn, brand_ids: List[int], band: Optional[str], now: Optional[date
         similar = sum(1 for f in (r.get("followers") or []) if band and size_band(f) == band)
         n = int(r.get("n") or 0)
         if similar >= MIN_EVIDENCE:
-            out[r["brand_id"]]["why"] = f"Replied to {similar} creators with a similar audience in the last 30 days"
+            out[r["brand_id"]]["why"] = "Works with creators like you (active in the last 30 days)"
         elif n >= MIN_EVIDENCE:
-            out[r["brand_id"]]["why"] = f"Replied to {n} creators on Newcollab in the last 30 days"
+            out[r["brand_id"]]["why"] = "Active with creators on Newcollab in the last 30 days"
     for r in gifts:
         if not out[r["brand_id"]]["why"]:
             cat = r.get("category") or ""
@@ -247,7 +247,7 @@ def proof(conn, brand_ids: List[int], ev: Dict[int, Dict]) -> List[str]:
                        + (f" ({verified} verified)" if verified else ""))
         active = sum(1 for i in brand_ids if (ev.get(i) or {}).get("why"))
         if active >= MIN_EVIDENCE:
-            out.append(f"{active} of them replied to, gifted or looked at creators like you recently")
+            out.append(f"{active} of them worked with, gifted or looked at creators like you recently")
     sent, opened = _kit_open_rate(conn)
     if sent >= 500 and opened:
         out.append(f"1 in {max(2, round(sent / opened))} brands Polly pitched in the last 60 days opened the creator's kit")
@@ -289,9 +289,9 @@ def _needs(tracker: Dict[str, Any], activity: Dict[str, Any], drafts: int, now: 
             if nxt.get("your_move") and nxt.get("action") in ("replied", "answer", "address", "date"):
                 name = card.get("brand_name") or "A brand"
                 needs.append({"kind": "reply", "title": f"{name}: {nxt.get('label')}",
-                              "text": "They wrote back. Tell me what they said and I'll draft your answer.",
+                              "text": "Paste what they sent and I'll draft your answer.",
                               "actions": [{"label": "Help me answer", "chip": {
-                                  "id": "checkin_replied", "label": f"Got a reply from {name}?", "action": "task_act",
+                                  "id": "help_reply", "label": f"Help me answer {name}", "action": "chat",
                                   "brand_id": card.get("brand_id"), "brand_name": name}}]})
     if drafts:
         needs.append({"kind": "drafts", "title": f"{drafts} pitch{'es' if drafts > 1 else ''} waiting for you",
@@ -303,9 +303,7 @@ def _needs(tracker: Dict[str, Any], activity: Dict[str, Any], drafts: int, now: 
         name = item.get("brand_name") or "A brand"
         twice = " twice" if "times" in (item.get("text") or "") else ""
         opens = early.get(str(item["brand_id"])) or early.get(name.strip().lower())
-        actions = [{"label": "They contacted me", "chip": {
-            "id": "checkin_replied", "label": f"Got a reply from {name}?", "action": "task_act",
-            "brand_id": item["brand_id"], "brand_name": name}}]
+        actions = []
         if opens:
             actions.append({"label": f"Follow-up opens {opens.strftime('%a')}", "disabled": True})
         else:
@@ -313,7 +311,7 @@ def _needs(tracker: Dict[str, Any], activity: Dict[str, Any], drafts: int, now: 
                 "id": "draft_followup", "label": f"Draft a follow-up to {name}", "action": "generate_pitch",
                 "brand_id": item["brand_id"], "brand_name": name, "is_followup": True}})
         needs.append({"kind": "kit_view", "title": f"{name} opened your kit{twice}",
-                      "text": "A strong sign they're deciding. Opening isn't replying: check your inbox.",
+                      "text": "A strong sign they're deciding. Your follow-up is lined up.",
                       "actions": actions})
     return needs[:3]
 
@@ -451,11 +449,8 @@ def _after(conn, creator_id: int, band: Optional[str], now: datetime) -> Dict[st
     upcoming = [q for q in queue if _aware(q.get("scheduled_for")) and _aware(q["scheduled_for"]) > now]
 
     views = [i for i in week.get("items") or [] if i.get("type") == "kit_view"]
-    replies = [i for i in week.get("items") or [] if i.get("type") == "reply"]
     c = week.get("counts") or {}
-    if replies:
-        headline = f"You heard back from {replies[0].get('brand_name') or 'a brand'} this week."
-    elif views:
+    if views:
         twice = next((v for v in views if "times" in (v.get("text") or "")), None)
         headline = (f"{len(views)} brand{'s' if len(views) > 1 else ''} opened your kit this week."
                     + (f" {twice.get('brand_name')} looked more than once." if twice else ""))
@@ -487,7 +482,6 @@ def _after(conn, creator_id: int, band: Optional[str], now: datetime) -> Dict[st
                              f"{drafts} pitch{'es' if drafts > 1 else ''} waiting for you" if drafts else None) if w],
         "funnel": [{"value": int(c.get("sent") or 0), "label": "sent this week"},
                    {"value": int(c.get("kit_views") or 0), "label": "opened kit", "hot": bool(c.get("kit_views"))},
-                   {"value": int(c.get("replies") or 0), "label": "replied"},
                    {"value": live["progressing"], "label": "progressing"}],
         "goal": stages,
         "needs": _needs(tracker, week, drafts, now, early),

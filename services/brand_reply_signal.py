@@ -76,14 +76,11 @@ def signal_for(stat: Optional[Dict[str, int]]) -> Optional[Dict[str, Any]]:
             detail = f"Picked {selected} Newcollab creators for gifted PR"
         elif selected:
             detail = "Picked a Newcollab creator for gifted PR"
-        elif replied >= 2:
-            detail = f"Answered {replied} Newcollab creators who pitched them"
         else:
-            detail = "Has answered Newcollab creators who pitched them"
-        label = "Replies to creators"
+            detail = "Active with Newcollab creators recently"
+        label = "Works with creators like you"
     else:
-        heard = "none" if not replied else str(replied)
-        detail = f"{pitched} creators pitched on Newcollab, {heard} heard back"
+        detail = f"{pitched} creators pitched them on Newcollab lately"
         label = "Long shot"
     return {
         "tier": tier,

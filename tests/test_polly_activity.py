@@ -49,20 +49,23 @@ class CollectTests(unittest.TestCase):
             {"type": "follow_up_due", "brand_id": 9, "brand_name": "Acure", "id": 44}]},
             drafts=[{"brand_id": 8, "brand_name": "e.l.f."}])
         types = [i["type"] for i in a["items"]]
-        self.assertEqual(types, ["reply", "kit_view", "followup_sent", "sent", "next", "todo_followup"])
-        kit = a["items"][1]
+        # Dec 2026: no "replied to your pitch" items, even when a reply was logged.
+        self.assertEqual(types, ["kit_view", "followup_sent", "sent", "next", "todo_followup", "todo_draft"])
+        kit = a["items"][0]
         self.assertIn("2 times", kit["text"])
         self.assertIn("4 hours after my pitch", kit["text"])
-        self.assertIn("authuser=maya%40gmail.com#all/t2", a["items"][2]["gmail_url"])
-        self.assertEqual(a["items"][3]["brand_name"], "Saltwell")
-        self.assertIn("tomorrow", a["items"][4]["text"])
-        self.assertEqual(a["items"][5]["brand_name"], "Acure")  # Polly-handled brand never nags
+        self.assertIn("authuser=maya%40gmail.com#all/t2", a["items"][1]["gmail_url"])
+        self.assertEqual(a["items"][2]["brand_name"], "Saltwell")
+        self.assertIn("tomorrow", a["items"][3]["text"])
+        self.assertEqual(a["items"][4]["brand_name"], "Acure")  # Polly-handled brand never nags
+        self.assertNotIn("replies", a["counts"])
         self.assertEqual(a["counts"]["kit_views"], 1)
 
     def test_message_has_actions_and_headline(self):
         a = self._collect(tracker={"due_soon": [{"type": "follow_up_due", "brand_id": 9, "brand_name": "Acure"}]})
         msg = away_activity_message(a, {"month": {"pitches": 3, "pitches_goal": 10}})
-        self.assertIn("Fernhouse", msg["content"])
+        self.assertIn("Saltwell", msg["content"])
+        self.assertNotIn("heard back", msg["content"])
         self.assertEqual(msg["activity"]["month"], {"pitches": 3, "goal": 10})
         todo = [i for i in msg["activity"]["items"] if i["type"] == "todo_followup"][0]
         self.assertEqual(todo["chip"]["action"], "generate_pitch")

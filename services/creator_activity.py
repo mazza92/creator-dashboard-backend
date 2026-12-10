@@ -86,7 +86,7 @@ def build_items(conn, creator_id: int, now: Optional[datetime] = None) -> List[D
                             FROM creator_deals WHERE creator_id = %s AND created_at >= %s""", (creator_id, since)):
         paid = d.get("deal_type") in ("paid", "gig") and d.get("value_cents")
         text = (f"{d['brand_name']} offered you ${int(d['value_cents']) // 100:,}" if paid
-                else f"{d['brand_name']} replied to your pitch")
+                else f"Conversation with {d['brand_name']}")
         items.append({"id": f"deal-{d['id']}", "kind": "reply", "icon": "reply", "at": _aware(d["created_at"]),
                       "text": text, "sub": "Your move: answer them" if d.get("stage") in ("replied", "offered", "negotiating")
                       else None, "href": tracker_href(d.get("brand_id"))})
@@ -109,7 +109,7 @@ def build_items(conn, creator_id: int, now: Optional[datetime] = None) -> List[D
         items.append({"id": f"request-{r['id']}", "kind": "brand_request", "icon": "request",
                       "at": _aware(r["delivered_at"]),
                       "text": f"{brand} wants to " + ("send you their product" if gifted else "work with you on paid UGC"),
-                      "sub": f"\u201c{(r.get('note') or '')[:90]}\u201d Tap to reply", "href": cr.reply_href(r, brand)})
+                      "sub": f"\u201c{(r.get('note') or '')[:90]}\u201d Tap to answer", "href": cr.reply_href(r, brand)})
 
     sends: Dict[Any, Dict[str, Any]] = {}
     for r in _rows(conn, """SELECT brand_name, sent_at AS at, pitch_meta->>'origin' AS origin, pitch_meta->>'pay' AS pay
