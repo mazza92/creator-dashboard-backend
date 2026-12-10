@@ -80,10 +80,11 @@ def best_email(emails, root: str) -> str:
 
 def _page_emails(url: str) -> list:
     try:
-        resp = requests.get(url, headers=_UA, timeout=PAGE_TIMEOUT, allow_redirects=True)
+        from services.safe_fetch import emails_in, fetch_text
+        resp, text = fetch_text(url, headers=_UA, timeout=PAGE_TIMEOUT)
         if resp.status_code >= 400:
             return []
-        return _EMAIL_RE.findall(resp.text.replace("%40", "@").replace("&#64;", "@"))
+        return emails_in(text)
     except requests.RequestException:
         return []
 
