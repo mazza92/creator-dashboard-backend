@@ -37,7 +37,7 @@ TRANSACTIONAL = {
 # the daily Polly line; the week's follow-ups now sit in the Monday report with one-tap "replied" buttons.
 # renewal_note retired Dec 2026: "your Pro renews on X" 1-6 days before the charge, with "did any brand reply?",
 # preceded a cancel for 27 of 48 recipients in 90 days. Pro value stays in the Monday report; Stripe sends receipts.
-RETIRED = {"renewal_note", "pro_week", "nudge", "autopilot_drafts", "autopilot_week", "autopilot_headsup", "waitlist_1", "waitlist_2",
+RETIRED = {"trial_ending", "renewal_note", "pro_week", "nudge", "autopilot_drafts", "autopilot_week", "autopilot_headsup", "waitlist_1", "waitlist_2",
            "waitlist_3"}
 # followup_ready: day 4 of a hand-sent pitch (free); timely, so it skips the one-a-day cap like other events.
 EVENT = {"kit_view", "new_brand_push", "reply_win", "followup_ready"}
