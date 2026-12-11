@@ -1254,6 +1254,7 @@ def get_approval_queue():
             LIMIT %s OFFSET %s
         """, tuple(params + [limit, offset]))
         rows = [_enrich_review_row(r) for r in cursor.fetchall()]
+        _attach_intros(cursor, rows)
         snapshot = _approval_snapshot(cursor)
         conn.close()
 
@@ -1266,6 +1267,25 @@ def get_approval_queue():
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+def _attach_intros(cursor, rows):
+    """Each queue row gains 'intro' (Intro|null) and 'has_intro' (services.creator_intro). Never fails the queue."""
+    intros = {}
+    try:
+        from services.creator_intro import load_intros
+        intros = load_intros(cursor, [r.get('creator_id') for r in rows])
+    except Exception as err:
+        print(f"[approval queue] intro lookup: {err}")
+        try:
+            cursor.connection.rollback()  # read-only request: nothing to lose
+        except Exception:
+            pass
+    for row in rows:
+        intro = intros.get(int(row.get('creator_id') or 0))
+        row['intro'] = intro
+        row['has_intro'] = intro is not None
+    return rows
 
 
 def _load_pending_creator(cursor, creator_id):

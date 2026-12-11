@@ -60,6 +60,7 @@ from routes.signup_attribution import signup_attribution_bp
 from routes.polly_autopilot import autopilot_bp
 from routes.creator_tracker import tracker_bp
 from routes.daily_brief import brief_bp
+from routes.creator_intro import creator_intro_bp
 from routes.integrations import integrations_bp, wellknown_bp
 from brand_apply_routes import brand_apply_bp
 from brand_pr_roster_routes import brand_pr_roster_bp, admin_brand_pr_bp
@@ -374,6 +375,7 @@ app.register_blueprint(signup_attribution_bp)
 app.register_blueprint(autopilot_bp)
 app.register_blueprint(tracker_bp)
 app.register_blueprint(brief_bp)
+app.register_blueprint(creator_intro_bp)
 app.register_blueprint(integrations_bp)
 app.register_blueprint(brand_scan_bp)
 app.register_blueprint(brand_workspace_bp)
@@ -3308,6 +3310,14 @@ def onboarding_step3():
 
         conn = get_db_connection()
         cursor = conn.cursor(cursor_factory=RealDictCursor)
+
+        # New creators record their 30-second intro before they are submitted for review (Dec 2026).
+        # Creators already submitted / approved (approval_status set) are not affected.
+        from services.creator_intro import intro_required_for
+        if intro_required_for(conn, user_id):
+            conn.close()
+            return jsonify({'error': 'intro_required',
+                            'message': 'Record your 30-second intro before you submit your profile.'}), 400
 
         # Set both niche (JSON string for legacy) and creator_niches (array for For You)
         # This ensures consistency: For You page sees niches immediately

@@ -12,6 +12,7 @@ from services.account_deletion import (
     cancel_stripe_billing,
     deletion_gate,
     purge_creator_account,
+    purge_creator_files,
     validate_deletion_request,
 )
 
@@ -153,6 +154,7 @@ def delete_account():
                               reason=str(body.get("reason") or "").strip(), feedback=body.get("feedback"),
                               plan=gate["plan"] if gate["plan"] == "free" else "pro_cancelled")
         conn.commit()
+        purge_creator_files(creator_id)
     except Exception as exc:
         logger.exception("Account deletion failed for user_id=%s: %s", user_id, exc)
         if conn:

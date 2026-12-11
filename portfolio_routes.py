@@ -1750,6 +1750,7 @@ def get_public_kit(slug):
                 except Exception:
                     conn.rollback()
                 public = _free_portfolio_public(free_row)
+                public.setdefault('intro', None)
                 cursor.close()
                 conn.close()
                 return jsonify(public)
@@ -1879,6 +1880,18 @@ def get_public_kit(slug):
             except Exception:
                 pass
 
+        # The creator's 30-second intro (services.creator_intro), shown at the top of the kit.
+        intro = None
+        try:
+            from services.creator_intro import load_intro
+            intro = load_intro(cursor, creator['id'])
+        except Exception as intro_err:
+            print(f"[PUBLIC_KIT] intro lookup: {intro_err}")
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
         cursor.close()
         conn.close()
 
@@ -1999,6 +2012,7 @@ def get_public_kit(slug):
             'social_profiles': social_profiles,
             'posts': serialized_posts,
             'posts_source': posts_source,
+            'intro': intro,
         })
 
     except Exception as e:

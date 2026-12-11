@@ -30,12 +30,17 @@ def has_kit_link(body: Optional[str]) -> bool:
     return bool(KIT_LINK_RE.search(body or ""))
 
 
-def add_kit_link(body: str, url: str) -> str:
-    """Put 'My media kit: <url>' just above the sign-off (or at the end). No-op when a kit link is there."""
+def add_kit_link(body: str, url: str, has_intro: bool = False) -> str:
+    """Put 'My media kit: <url>' just above the sign-off (or at the end). No-op when a kit link is there.
+
+    A creator with an intro video (services.creator_intro) gets 'My 30-second intro and media kit: <url>'."""
     body = body or ""
     if has_kit_link(body) or not url:
         return body
-    line = f"My media kit (rates, stats and recent videos): {url}"
+    if has_intro:
+        line = f"My 30-second intro and media kit: {url}"
+    else:
+        line = f"My media kit (rates, stats and recent videos): {url}"
     # A sign-off is a short line ("Thanks," / "Best, Ana"), not an opener like "Love your new launch...".
     matches = [m for m in SIGNOFF_RE.finditer(body) if len(m.group(0).strip()) <= 30]
     if matches:
@@ -107,4 +112,7 @@ def with_kit(conn, creator_id: int, body: str) -> str:
         except Exception:
             pass
         slug = None
-    return add_kit_link(body, kit_url(slug)) if slug else body
+    if not slug:
+        return body
+    from services.creator_intro import has_intro
+    return add_kit_link(body, kit_url(slug), has_intro=has_intro(conn, creator_id))

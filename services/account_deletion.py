@@ -257,6 +257,19 @@ def _try_anonymize_email(cursor, table, email):
         cursor.execute("ROLLBACK TO SAVEPOINT account_email")
 
 
+def purge_creator_files(creator_id):
+    """Best effort, after the purge commits: files kept outside the database (intro videos in Storage).
+
+    The creator_intros row itself goes with every other creator_id table in purge_creator_account."""
+    if not creator_id:
+        return
+    try:
+        from services.creator_intro import purge_creator_objects
+        purge_creator_objects(creator_id)
+    except Exception as err:
+        print(f"[account deletion] intro files not removed creator={creator_id}: {err}")
+
+
 def purge_creator_account(cursor, user_id, creator_id, email, role="creator", reason=None, feedback=None,
                           plan=None):
     """Delete the creator, user, and related personal data. Caller commits."""
