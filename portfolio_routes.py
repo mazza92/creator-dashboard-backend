@@ -1058,9 +1058,12 @@ def get_kit_settings():
         # Portfolio strength (sidebar badge, home card) counts the 30-second intro.
         try:
             from services.creator_intro import load_intro
-            has_intro = load_intro(cursor, creator_id) is not None
+            own_intro = load_intro(cursor, creator_id)
+            has_intro = own_intro is not None  # saved, whatever its review status
+            intro_status = own_intro['status'] if own_intro else None
         except Exception:
             has_intro = False
+            intro_status = None
             try:
                 conn.rollback()
             except Exception:
@@ -1102,6 +1105,7 @@ def get_kit_settings():
 
         return jsonify({
             'has_intro': has_intro,
+            'intro_status': intro_status,
             'kit_tagline': creator['kit_tagline'],
             'kit_published': creator['kit_published'],
             'kit_published_at': creator['kit_published_at'].isoformat() if creator['kit_published_at'] else None,
@@ -1896,7 +1900,7 @@ def get_public_kit(slug):
         intro = None
         try:
             from services.creator_intro import load_intro
-            intro = load_intro(cursor, creator['id'])
+            intro = load_intro(cursor, creator['id'], approved_only=True)  # only a reviewed intro is public
         except Exception as intro_err:
             print(f"[PUBLIC_KIT] intro lookup: {intro_err}")
             try:

@@ -4,6 +4,7 @@ GET    /api/creator/intro             {success, intro: Intro|null, script: {take
 POST   /api/creator/intro/upload-url  {slot, mime, batch?} -> {success, upload_url, public_url, batch}
 PUT    /api/creator/intro             {takes: [{n, video_url, poster_url, mime, duration_ms} x3], thumb_url}
 DELETE /api/creator/intro             deletes the row and its files
+GET|POST /api/creator/intro/cron/captions   cron (CRON_SECRET): Gemini transcripts per take
 
 See services/creator_intro.py.
 """
@@ -95,5 +96,28 @@ def delete_intro():
     try:
         ci.delete_intro(conn, creator_id)
         return jsonify({"success": True})
+    finally:
+        conn.close()
+
+
+@creator_intro_bp.route("/cron/captions", methods=["GET", "POST"])
+def cron_captions():
+    """Every 5 minutes: transcribe up to ~10 takes of freshly saved intros with Gemini (captions overlay)."""
+    from pr_crm_routes import get_db_connection
+    from services.admin_auth import cron_request_ok
+
+    if not cron_request_ok():
+        return jsonify({"success": False, "error": "unauthorized"}), 401
+    try:
+        limit = max(1, min(30, int(request.args.get("limit") or ci.CAPTION_TAKES_PER_RUN)))
+    except (TypeError, ValueError):
+        limit = ci.CAPTION_TAKES_PER_RUN
+    conn = get_db_connection()
+    try:
+        return jsonify({"success": True, **ci.run_captions(conn, max_takes=limit)})
+    except Exception as err:
+        conn.rollback()
+        print(f"[creator_intro] captions cron error: {err}")
+        return jsonify({"success": False, "error": "captions run failed"}), 500
     finally:
         conn.close()

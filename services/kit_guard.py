@@ -114,5 +114,5 @@ def with_kit(conn, creator_id: int, body: str) -> str:
         slug = None
     if not slug:
         return body
-    from services.creator_intro import has_intro
-    return add_kit_link(body, kit_url(slug), has_intro=has_intro(conn, creator_id))
+    from services.creator_intro import has_approved_intro  # brands only see a reviewed intro
+    return add_kit_link(body, kit_url(slug), has_intro=has_approved_intro(conn, creator_id))

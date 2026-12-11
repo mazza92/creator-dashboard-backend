@@ -3,10 +3,15 @@
 Why (Dec 2026): brands decide in seconds whether a creator can talk to camera. A short intro at the top of the
 kit (/kit/<slug>) answers that before they scroll; admins see it when approving; pitches mention it.
 
-Takes (the script, template-based, no LLM):
-  1 "Say hi"          face to camera: name, niche, city
-  2 "Show a product"  a product they own close to the camera
-  3 "Your offer"      formats they film, starting rate when set, "send me a brief"
+"Your 30-second creator introduction": three sections, each its own recording of up to 10 s. Creators get a
+prompt and an example line (personalised with name / niches / city), never a script to read:
+  1 "Meet me"                name, location, what they create (front camera)
+  2 "Show me in action"      any product near them, shown as they would to their audience (back camera ok)
+  3 "Let's create together"  they'd love to work with brands (front camera)
+
+Moderation: a saved intro is ``pending_review`` until an admin approves it (approving a pending creator approves
+their pending intro too) or rejects it with a note (Polly tells the creator). Only an approved intro reaches the
+public kit and the pitch kit line. Captions: a cron transcribes each take with Gemini after the save.
 
 Storage: Supabase Storage bucket ``creator-intros`` (public read), created lazily here with the service key.
 Files go browser -> Supabase directly with a signed upload URL (a Vercel function caps bodies at 4.5 MB):
@@ -35,8 +40,6 @@ VIDEO_MIMES = {"video/mp4": "mp4", "video/webm": "webm"}
 IMAGE_MIMES = {"image/jpeg": "jpg"}
 ALLOWED_MIMES = list(VIDEO_MIMES) + list(IMAGE_MIMES)
 SLOTS = ("take1", "take2", "take3", "poster1", "poster2", "poster3", "thumb")
-MAX_SAY_WORDS = 25
-MAX_CAPTION = 28
 MAX_DURATION_MS = 11_000  # 10 s takes, 1 s of slack for recorder start/stop
 
 _BATCH_RE = re.compile(r"^[0-9a-f]{8,32}$")
@@ -222,10 +225,16 @@ def purge_creator_objects(creator_id: int) -> bool:
 
 # ---------------------------------------------------------------- table
 
+PENDING_REVIEW, APPROVED, REJECTED = "pending_review", "approved", "rejected"
+STATUSES = (PENDING_REVIEW, APPROVED, REJECTED)
+CAPTIONS_PENDING, CAPTIONS_DONE, CAPTIONS_FAILED = "pending", "done", "failed"
+
+
 def ensure_tables(conn) -> None:
     global _READY
     if _READY:
         return
+    from services.db_ddl import ensure_columns, ensure_index
     cur = conn.cursor()
     cur.execute("""CREATE TABLE IF NOT EXISTS creator_intros (
         creator_id INT PRIMARY KEY,
@@ -234,6 +243,13 @@ def ensure_tables(conn) -> None:
         script JSONB,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+    ensure_columns(cur, "ALTER TABLE creator_intros ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT "
+                        "'pending_review', ADD COLUMN IF NOT EXISTS review_note TEXT, "
+                        "ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS reviewed_by INT, "
+                        "ADD COLUMN IF NOT EXISTS captions_status TEXT NOT NULL DEFAULT 'pending'")
+    ensure_index(cur, "CREATE INDEX IF NOT EXISTS ix_creator_intros_status ON creator_intros (status, updated_at)")
+    ensure_index(cur, "CREATE INDEX IF NOT EXISTS ix_creator_intros_captions "
+                      "ON creator_intros (captions_status, updated_at)")
     conn.commit()
     _READY = True
 
@@ -253,8 +269,13 @@ def _jsonish(value, default):
     return value if value is not None else default
 
 
+def _iso(value):
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
 def serialize(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """DB row -> the contract's Intro."""
+    """DB row -> Intro: {takes: [{n, video_url, poster_url, mime, duration_ms, caption, transcript}], thumb_url,
+    status, review_note, captions_status, reviewed_at, updated_at}."""
     if not row:
         return None
     takes = []
@@ -262,48 +283,60 @@ def serialize(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         if not isinstance(t, dict) or not t.get("video_url"):
             continue
         takes.append({"n": t.get("n"), "video_url": t.get("video_url"), "poster_url": t.get("poster_url"),
-                      "mime": t.get("mime"), "duration_ms": t.get("duration_ms"), "caption": t.get("caption") or ""})
+                      "mime": t.get("mime"), "duration_ms": t.get("duration_ms"), "caption": t.get("caption") or "",
+                      "transcript": t.get("transcript") or None})
     if len(takes) < TAKE_COUNT:
         return None
     takes.sort(key=lambda t: int(t.get("n") or 0))
-    updated = row.get("updated_at")
-    return {"takes": takes, "thumb_url": row.get("thumb_url"),
-            "updated_at": updated.isoformat() if hasattr(updated, "isoformat") else updated}
+    status = row.get("status") if row.get("status") in STATUSES else PENDING_REVIEW
+    return {"takes": takes, "thumb_url": row.get("thumb_url"), "status": status,
+            "review_note": row.get("review_note") if status == REJECTED else None,
+            "captions_status": row.get("captions_status") or CAPTIONS_PENDING,
+            "reviewed_at": _iso(row.get("reviewed_at")), "updated_at": _iso(row.get("updated_at"))}
 
 
-def load_intro(cur, creator_id: int) -> Optional[Dict[str, Any]]:
-    """Read-only (no DDL): the creator's Intro or None. Safe on a database without the table."""
+def _rows(cur, where: str, params) -> List[Dict[str, Any]]:
+    """Rows as dicts via to_jsonb, so a column added later reads as unset on an older table."""
+    cur.execute(f"SELECT to_jsonb(i) AS j FROM creator_intros i WHERE {where}", params)
+    out = []
+    for row in cur.fetchall():
+        j = row["j"] if isinstance(row, dict) else row[0]
+        j = _jsonish(j, {})
+        if isinstance(j, dict):
+            out.append(j)
+    return out
+
+
+def load_intro(cur, creator_id: int, approved_only: bool = False) -> Optional[Dict[str, Any]]:
+    """Read-only (no DDL): the creator's saved Intro (any status, or only an approved one) or None.
+    Safe on a database without the table."""
     if not creator_id or not _table_ready(cur):
         return None
-    cur.execute("SELECT takes, thumb_url, updated_at FROM creator_intros WHERE creator_id = %s", (creator_id,))
-    row = cur.fetchone()
-    if row is not None and not isinstance(row, dict):
-        row = {"takes": row[0], "thumb_url": row[1], "updated_at": row[2]}
-    return serialize(row)
+    rows = _rows(cur, "creator_id = %s", (creator_id,))
+    intro = serialize(rows[0]) if rows else None
+    if intro and approved_only and intro["status"] != APPROVED:
+        return None
+    return intro
 
 
 def load_intros(cur, creator_ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
-    """{creator_id: Intro} for a list of creators (admin queue)."""
+    """{creator_id: Intro} for a list of creators (admin queue), any status."""
     ids = sorted({int(i) for i in creator_ids if i})
     if not ids or not _table_ready(cur):
         return {}
-    cur.execute("SELECT creator_id, takes, thumb_url, updated_at FROM creator_intros WHERE creator_id = ANY(%s)",
-                (ids,))
     out = {}
-    for row in cur.fetchall():
-        if not isinstance(row, dict):
-            row = {"creator_id": row[0], "takes": row[1], "thumb_url": row[2], "updated_at": row[3]}
+    for row in _rows(cur, "creator_id = ANY(%s)", (ids,)):
         intro = serialize(row)
         if intro:
             out[int(row["creator_id"])] = intro
     return out
 
 
-def has_intro(conn, creator_id: int) -> bool:
-    """Never raises: used right before a pitch leaves."""
+def has_intro(conn, creator_id: int, approved_only: bool = False) -> bool:
+    """Never raises: used right before a pitch leaves (approved_only=True there)."""
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
-        return load_intro(cur, creator_id) is not None
+        return load_intro(cur, creator_id, approved_only=approved_only) is not None
     except Exception:
         try:
             conn.rollback()
@@ -312,51 +345,27 @@ def has_intro(conn, creator_id: int) -> bool:
         return False
 
 
+def has_approved_intro(conn, creator_id: int) -> bool:
+    return has_intro(conn, creator_id, approved_only=True)
+
+
 # ---------------------------------------------------------------- script
 
-_FORMAT_WORDS = {
-    "ugc videos": "UGC videos", "product stills": "product photos", "unboxings": "unboxings",
-    "voiceovers": "voiceovers", "ootd / try-on": "try-ons", "grwm": "get-ready-with-me videos",
-    "vlog / day-in-life": "day-in-the-life videos", "tutorials": "how-to videos", "reviews": "honest reviews",
-    "testimonials": "testimonials", "hauls": "hauls", "routines": "routines", "lookbook stills": "lookbook photos",
-    "talking-head": "talking-head videos",
-}
-
-# (keywords, niche word, product line, caption 2, tip 2)
-_PRODUCT_ANGLES = [
-    (("skin", "beauty", "makeup", "cosmetic"), "beauty",
-     "I make {niche} videos that show the texture up close, like this {thing}.", "Textures, up close",
-     "Hold it 20 cm from the lens and let the camera refocus before you talk."),
-    (("hair",), "haircare", "I make haircare videos that show real results, like with this {thing}.",
-     "Real results, up close", "Face a window so the product and your hair catch the light."),
-    (("fashion", "style", "cloth", "apparel", "jewel", "accessor"), "fashion",
-     "I make fashion videos that show fit and movement, like this {thing}.", "Fit, fabric, movement",
-     "Step back so the piece is in frame, then turn once slowly."),
-    (("food", "drink", "cook", "bever", "snack", "coffee"), "food",
-     "I make food videos that make people hungry, like with this {thing}.", "Made to make you hungry",
-     "Film near a window and keep the product label facing the lens."),
-    (("fit", "sport", "gym", "wellness", "health", "yoga"), "fitness",
-     "I make fitness videos that show products in real workouts, like this {thing}.", "In real workouts",
-     "Hold the product steady for a full second so it reads on a phone screen."),
-    (("tech", "gadget", "gaming", "electronic"), "tech",
-     "I make tech videos that explain things simply, like this {thing}.", "Tech, made simple",
-     "Wipe the lens and tilt the product so the screen doesn't reflect."),
-    (("home", "interior", "decor", "clean", "kitchen"), "home",
-     "I make home videos that show how things fit real life, like this {thing}.", "How it fits real life",
-     "Turn on a lamp behind the camera so the product isn't in shadow."),
-    (("pet", "dog", "cat"), "pet",
-     "I make pet videos with real reactions, like with this {thing}.", "Real pet reactions",
-     "Have a treat ready: a pet glancing at the camera sells it."),
-    (("baby", "parent", "mom", "mum", "family", "kid"), "family",
-     "I make family videos that show products in daily life, like this {thing}.", "In real family life",
-     "Film at eye level in a tidy corner, product close to the lens."),
-    (("travel",), "travel", "I make travel videos that show what's worth packing, like this {thing}.",
-     "Worth packing", "Film by a window with your bag or suitcase in frame."),
-]
-_THINGS = {"beauty": "serum", "haircare": "hair oil", "fashion": "piece", "food": "snack", "fitness": "bottle",
-           "tech": "gadget", "home": "find", "pet": "toy", "family": "favourite", "travel": "find"}
-_GENERIC_ANGLE = (None, "", "I make videos that show products up close and in real use, like this {thing}.",
-                  "Products, up close", "Hold it 20 cm from the lens and let the camera refocus before you talk.")
+# Creators don't read a script or prepare anything: one prompt per section, plus an example line personalised
+# with what we know (name, niches, city), generic otherwise. ``caption`` is the section title (on-video label).
+SECTIONS = (
+    {"n": 1, "title": "Meet me", "camera": "user",
+     "prompt": "Tell brands your name, location and what you create.",
+     "tip": "Selfie, phone at eye level, good light."},
+    {"n": 2, "title": "Show me in action", "camera": "environment_ok",
+     "prompt": "Grab any product near you and show it the way you would to your audience.",
+     "say": "Here's how I'd introduce a product to my audience.",
+     "tip": "Skincare, coffee, makeup, a snack: anything works. Keep it natural, not an ad."},
+    {"n": 3, "title": "Let's create together", "camera": "user",
+     "prompt": "Tell brands you'd love to work with them.",
+     "say": "I love creating authentic, engaging content for brands. I'd love to hear what we could create together!",
+     "tip": "Back to selfie. Smile, you're done after this one."},
+)
 
 
 def _first_name(profile: Dict[str, Any]) -> str:
@@ -389,21 +398,22 @@ def _niches(profile: Dict[str, Any]) -> List[str]:
     return clean
 
 
-def _angle(niche: str):
-    low = (niche or "").lower()
-    for row in _PRODUCT_ANGLES:
-        if any(k in low for k in row[0]):
-            return row
-    return _GENERIC_ANGLE
-
-
 def _niche_word(niche: str) -> str:
-    """'Beauty & Skincare' -> 'skincare' when 'skin' is in it, else the first word of the niche, lowercased."""
-    low = (niche or "").lower()
-    if "skin" in low:
-        return "skincare"
-    first = re.split(r"\s*(?:&|/|,| and )\s*", low)[0].strip()
+    """'Beauty & Skincare' -> 'beauty': the first part of the niche, lowercased."""
+    first = re.split(r"\s*(?:&|/|,| and )\s*", (niche or "").lower())[0].strip()
     return first if 0 < len(first) <= 20 else ""
+
+
+def _niche_phrase(niches: List[str]) -> str:
+    """Up to two niche words: 'beauty and lifestyle'."""
+    words: List[str] = []
+    for n in niches:
+        w = _niche_word(n)
+        if w and w not in words:
+            words.append(w)
+        if len(words) == 2:
+            break
+    return " and ".join(words)
 
 
 def _place(profile: Dict[str, Any]) -> str:
@@ -431,91 +441,30 @@ def _place(profile: Dict[str, Any]) -> str:
     return ""
 
 
-def _formats(profile: Dict[str, Any]) -> List[str]:
-    theme = profile.get("kit_theme") if isinstance(profile.get("kit_theme"), dict) else {}
-    out = []
-    for row in theme.get("services") or []:
-        title = str((row or {}).get("title") or "").strip() if isinstance(row, dict) else ""
-        if not title:
-            continue
-        word = _FORMAT_WORDS.get(title.lower(), title if title.isupper() else title.lower())
-        if word not in out and len(word) <= 28:
-            out.append(word)
-    return out[:2]
-
-
-def starting_rate(profile: Dict[str, Any]) -> int:
-    rates = []
-    for k in ("rates_reel", "rates_tiktok", "rates_photo"):
-        try:
-            v = int(float(profile.get(k) or 0))
-        except (TypeError, ValueError):
-            v = 0
-        if v > 0:
-            rates.append(v)
-    return min(rates) if rates else 0
-
-
-def _words(text: str, limit: int = MAX_SAY_WORDS) -> str:
-    parts = text.split()
-    if len(parts) <= limit:
-        return text
-    return " ".join(parts[:limit]).rstrip(",;") + "."
-
-
-def _cap(text: str, limit: int = MAX_CAPTION) -> str:
-    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+def meet_me_line(profile: Dict[str, Any]) -> str:
+    """'Hey, I'm Emilie! I'm a beauty and lifestyle creator based in Paris. I love sharing products and
+    experiences with my community.' Each part drops out when unknown."""
+    name = _first_name(profile)
+    niche = _niche_phrase(_niches(profile))
+    place = _place(profile)
+    who = f"{niche} creator" if niche else "content creator"
+    article = "an" if who[0] in "aeiou" else "a"
+    line = f"Hey, I'm {name}! " if name else "Hey! "
+    line += f"I'm {article} {who}" + (f" based in {place}." if place else ".")
+    return line + " I love sharing products and experiences with my community."
 
 
 def build_script(profile: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """The 3-take script from what we know about the creator. Every field falls back when missing."""
+    """The 3 sections: {n, title, prompt, say (example line), tip, caption (= title), camera}."""
     profile = dict(profile or {})
     if isinstance(profile.get("kit_theme"), str):
         profile["kit_theme"] = _jsonish(profile["kit_theme"], {})
-    name = _first_name(profile)
-    niches = _niches(profile)
-    main = niches[0] if niches else ""
-    niche_word = _niche_word(main)
-    place = _place(profile)
-    formats = _formats(profile)
-    rate = starting_rate(profile)
-
-    # 1. Say hi
-    who = f"a {niche_word} UGC creator" if niche_word else "a UGC creator"
-    if niche_word and niche_word[0] in "aeiou":
-        who = f"an {niche_word} UGC creator"
-    hi = f"Hi, I'm {name}, {who}" if name else f"Hi, I'm {who}"
-    hi += f" in {place}." if place else "."
-    cap1 = f"Hi, I'm {name} 👋" if name and len(name) <= 18 else "Hi there 👋"
-
-    # 2. Show a product
-    angle = _angle(main)
-    word = angle[1] or ""
-    thing = _THINGS.get(word, "product")
-    line2 = angle[2].format(niche=niche_word or word or "", thing=thing).replace("  ", " ")
-
-    # 3. Your offer
-    if len(formats) >= 2:
-        film = f"I film {formats[0]} and {formats[1]}"
-    elif formats:
-        film = f"I film {formats[0]}"
-    else:
-        film = "I film short videos brands can post or run as ads"
-    if rate:
-        line3 = f"{film}, from ${rate:,}. Examples are below, send me a brief."
-        cap3 = _cap(f"From ${rate:,} · send a brief")
-    else:
-        line3 = f"{film}. Rates and examples are below, send me a brief."
-        cap3 = "Send me a brief"
-
-    return {"takes": [
-        {"n": 1, "title": "Say hi", "say": _words(hi),
-         "tip": "Face a window, phone at eye level, and smile before you start talking.", "caption": _cap(cap1)},
-        {"n": 2, "title": "Show a product", "say": _words(line2), "tip": angle[4], "caption": _cap(angle[3])},
-        {"n": 3, "title": "Your offer", "say": _words(line3),
-         "tip": "Look straight into the lens for the last line, then hold still for a second.",
-         "caption": cap3},
-    ]}
+    takes = []
+    for sec in SECTIONS:
+        say = meet_me_line(profile) if sec["n"] == 1 else sec["say"]
+        takes.append({"n": sec["n"], "title": sec["title"], "prompt": sec["prompt"], "say": say,
+                      "tip": sec["tip"], "caption": sec["title"], "camera": sec["camera"]})
+    return {"takes": takes}
 
 
 def creator_profile(conn, creator_id: int) -> Dict[str, Any]:
@@ -600,8 +549,10 @@ def get_intro(conn, creator_id: int) -> Optional[Dict[str, Any]]:
 
 
 def save_intro(conn, creator_id: int, takes: Any, thumb_url: Any = None) -> Dict[str, Any]:
-    """Validate, store (replacing any previous intro), then remove the previous files best-effort."""
+    """Validate, store (replacing any previous intro) as pending_review, then remove the previous files
+    best-effort. Returns the Intro plus submitted_for_review (this save submitted a new creator for review)."""
     clean = validate_takes(creator_id, takes, thumb_url)
+    ensure_tables(conn)
     script = script_for(conn, creator_id)
     captions = {t["n"]: t.get("caption") or "" for t in script["takes"]}
     for t in clean:
@@ -610,13 +561,14 @@ def save_intro(conn, creator_id: int, takes: Any, thumb_url: Any = None) -> Dict
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute("SELECT takes, thumb_url FROM creator_intros WHERE creator_id = %s FOR UPDATE", (creator_id,))
     previous = cur.fetchone()
-    cur.execute("""INSERT INTO creator_intros (creator_id, takes, thumb_url, script, created_at, updated_at)
-                   VALUES (%s, %s::jsonb, %s, %s::jsonb, NOW(), NOW())
+    # Every save (first or re-record) goes back to review, with fresh captions.
+    cur.execute("""INSERT INTO creator_intros (creator_id, takes, thumb_url, script, status, captions_status,
+                                              created_at, updated_at)
+                   VALUES (%s, %s::jsonb, %s, %s::jsonb, 'pending_review', 'pending', NOW(), NOW())
                    ON CONFLICT (creator_id) DO UPDATE SET takes = EXCLUDED.takes, thumb_url = EXCLUDED.thumb_url,
-                       script = EXCLUDED.script, updated_at = NOW()
-                   RETURNING takes, thumb_url, updated_at""",
+                       script = EXCLUDED.script, status = 'pending_review', review_note = NULL,
+                       reviewed_at = NULL, reviewed_by = NULL, captions_status = 'pending', updated_at = NOW()""",
                 (creator_id, json.dumps(clean), thumb_url or None, json.dumps(script)))
-    row = cur.fetchone()
     # Onboarding: a creator who already picked their niches (step 3) but had no intro was held back from
     # review; the intro is the last thing missing, so it submits them now (same fields step 3 sets).
     cur.execute("""UPDATE creators
@@ -630,7 +582,7 @@ def save_intro(conn, creator_id: int, takes: Any, thumb_url: Any = None) -> Dict
         old = set(_row_paths(previous.get("takes"), previous.get("thumb_url"), creator_id))
         new = set(_row_paths(clean, thumb_url, creator_id))
         delete_objects(old - new)
-    out = serialize(row)
+    out = load_intro(conn.cursor(cursor_factory=RealDictCursor), creator_id) or {}
     out["submitted_for_review"] = submitted
     return out
 
@@ -671,3 +623,203 @@ def intro_required_for(conn, user_id: int) -> bool:
         except Exception:
             pass
         return False
+
+
+# ---------------------------------------------------------------- moderation
+
+DEFAULT_REJECT_NOTE = "Please record it again in good light, with your face and voice clear."
+MY_KIT_HREF = "/creator/dashboard/my-kit"
+
+
+def approve_pending_intro(cur, creator_id: int, admin_id: Optional[int] = None) -> bool:
+    """Approving a creator approves their pending intro too. Caller commits. Safe without the table."""
+    if not _table_ready(cur):
+        return False
+    cur.execute("""UPDATE creator_intros SET status = 'approved', review_note = NULL, reviewed_at = NOW(),
+                       reviewed_by = %s
+                   WHERE creator_id = %s AND status = 'pending_review' RETURNING creator_id""",
+                (admin_id, creator_id))
+    return bool(cur.fetchone())
+
+
+def review_intro(conn, creator_id: int, decision: str, note: Optional[str] = None,
+                 admin_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    """Admin decision on the creator's current intro. None when there is no intro. Raises ValueError.
+
+    A rejection posts one Polly side-chat note: "Your intro needs a new take: <note>"."""
+    decision = str(decision or "").strip().lower()
+    if decision not in ("approve", "reject"):
+        raise ValueError("decision must be approve or reject")
+    note = (str(note or "").strip()[:300] or None)
+    ensure_tables(conn)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    if decision == "approve":
+        cur.execute("""UPDATE creator_intros SET status = 'approved', review_note = NULL, reviewed_at = NOW(),
+                           reviewed_by = %s WHERE creator_id = %s RETURNING creator_id""", (admin_id, creator_id))
+    else:
+        note = note or DEFAULT_REJECT_NOTE
+        cur.execute("""UPDATE creator_intros SET status = 'rejected', review_note = %s, reviewed_at = NOW(),
+                           reviewed_by = %s WHERE creator_id = %s RETURNING creator_id""",
+                    (note, admin_id, creator_id))
+    if not cur.fetchone():
+        conn.rollback()
+        return None
+    conn.commit()
+    if decision == "reject":
+        notify_rejection(conn, creator_id, note)
+    return load_intro(cur, creator_id)
+
+
+def rejection_text(note: str) -> str:
+    note = (note or DEFAULT_REJECT_NOTE).strip().rstrip(".")
+    return f"Your intro needs a new take: {note}. Record it again from your Portfolio tab, it takes 30 seconds."
+
+
+def notify_rejection(conn, creator_id: int, note: str) -> bool:
+    """One Polly side-chat note per rejection. Never raises."""
+    try:
+        from services.polly_autopilot import post_thread_note
+        chips = [{"id": "intro_retake", "label": "Record a new take", "action": "link", "href": MY_KIT_HREF}]
+        ok = post_thread_note(conn, creator_id, rejection_text(note), chips)
+        conn.commit()
+        return ok
+    except Exception as err:
+        print(f"[creator_intro] rejection note failed creator={creator_id}: {err}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False
+
+
+def pending_reviews(conn, limit: int = 50, offset: int = 0, status: str = PENDING_REVIEW) -> Dict[str, Any]:
+    """Intros waiting for review (any creator approval status, so re-records after approval are moderated too),
+    oldest first, with the creator's basics."""
+    if status not in STATUSES:
+        raise ValueError("status must be pending_review, approved or rejected")
+    ensure_tables(conn)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute("SELECT COUNT(*)::int AS n FROM creator_intros WHERE status = %s", (status,))
+    total = cur.fetchone()["n"]
+    cur.execute("""SELECT to_jsonb(i) AS j, c.id AS creator_id, c.username, c.kit_slug, c.image_profile,
+                          c.approval_status, u.first_name, u.last_name, u.email
+                   FROM creator_intros i JOIN creators c ON c.id = i.creator_id
+                   LEFT JOIN users u ON u.id = c.user_id
+                   WHERE i.status = %s
+                   ORDER BY i.updated_at ASC LIMIT %s OFFSET %s""", (status, limit, offset))
+    out = []
+    for row in cur.fetchall():
+        intro = serialize(_jsonish(row.get("j"), {}))
+        if not intro:
+            continue
+        out.append({"creator_id": row["creator_id"], "username": row.get("username"),
+                    "kit_slug": row.get("kit_slug"), "avatar_url": row.get("image_profile"),
+                    "first_name": row.get("first_name"), "last_name": row.get("last_name"),
+                    "email": row.get("email"), "approval_status": row.get("approval_status"), "intro": intro})
+    return {"intros": out, "total": total}
+
+
+# ---------------------------------------------------------------- captions (cron)
+
+CAPTION_MAX_ATTEMPTS = 3
+CAPTION_TAKES_PER_RUN = 10
+CAPTION_MAX_BYTES = 20 * 1024 * 1024  # Gemini inline_data limit
+CAPTION_RUN_BUDGET_SEC = 45
+CAPTION_PROMPT = ("Transcribe exactly what the speaker says in this short video. Verbatim, plain text only, "
+                  "no timestamps, no speaker labels, no quotes, at most 40 words. If nobody speaks, reply with "
+                  "an empty line.")
+
+
+def caption_model() -> str:
+    return (os.getenv("GEMINI_CAPTION_MODEL") or "gemini-2.5-flash").strip()
+
+
+def _gemini_key() -> str:
+    return (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_AI_API_KEY") or "").strip()
+
+
+def _clean_transcript(text: str) -> str:
+    text = re.sub(r"\s+", " ", str(text or "")).strip().strip('"').strip()
+    words = text.split()
+    return " ".join(words[:40])
+
+
+def transcribe_take(video_url: str, mime: Optional[str]) -> str:
+    """Verbatim transcript of one take via Gemini generateContent (video inline, base64). Raises on failure."""
+    import base64
+
+    key = _gemini_key()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY not configured")
+    resp = requests.get(video_url, timeout=30)
+    if resp.status_code != 200 or not resp.content:
+        raise RuntimeError(f"video download {resp.status_code}")
+    if len(resp.content) > CAPTION_MAX_BYTES:
+        raise RuntimeError("video too large for inline transcription")
+    mime = mime if mime in VIDEO_MIMES else ("video/webm" if video_url.endswith(".webm") else "video/mp4")
+    payload = {"contents": [{"role": "user", "parts": [
+        {"inline_data": {"mime_type": mime, "data": base64.b64encode(resp.content).decode("ascii")}},
+        {"text": CAPTION_PROMPT}]}],
+        "generationConfig": {"temperature": 0, "maxOutputTokens": 200}}
+    out = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{caption_model()}:generateContent",
+                        headers={"Content-Type": "application/json", "x-goog-api-key": key}, json=payload, timeout=60)
+    if out.status_code != 200:
+        raise RuntimeError(f"gemini {out.status_code}: {out.text[:160]}")
+    data = out.json() or {}
+    parts = (((data.get("candidates") or [{}])[0] or {}).get("content") or {}).get("parts") or []
+    return _clean_transcript(" ".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)))
+
+
+def run_captions(conn, max_takes: int = CAPTION_TAKES_PER_RUN, transcribe=None,
+                 budget_sec: float = CAPTION_RUN_BUDGET_SEC) -> Dict[str, Any]:
+    """Cron: transcribe takes of intros whose captions are pending. Each take gets up to 3 attempts (one
+    immediate retry per run); an intro is 'done' when every take has a transcript (empty counts: nobody spoke),
+    'failed' when a take ran out of attempts. Saves only if the intro wasn't re-recorded meanwhile."""
+    import time
+
+    transcribe = transcribe or transcribe_take
+    ensure_tables(conn)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute("""SELECT creator_id, takes, updated_at FROM creator_intros WHERE captions_status = 'pending'
+                   ORDER BY updated_at ASC LIMIT 25""")
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.commit()
+    started = time.monotonic()
+    stats = {"intros": 0, "takes": 0, "done": 0, "failed": 0, "errors": 0}
+    for row in rows:
+        if stats["takes"] >= max_takes or time.monotonic() - started > budget_sec:
+            break
+        takes = [dict(t) for t in (_jsonish(row.get("takes"), []) or []) if isinstance(t, dict)]
+        for t in takes:
+            if t.get("transcript") is not None or int(t.get("caption_attempts") or 0) >= CAPTION_MAX_ATTEMPTS:
+                continue
+            if stats["takes"] >= max_takes or time.monotonic() - started > budget_sec:
+                break
+            stats["takes"] += 1
+            for _try in range(2):  # one retry
+                t["caption_attempts"] = int(t.get("caption_attempts") or 0) + 1
+                try:
+                    t["transcript"] = transcribe(t.get("video_url"), t.get("mime"))
+                    break
+                except Exception as err:
+                    stats["errors"] += 1
+                    print(f"[creator_intro] caption failed creator={row['creator_id']} take={t.get('n')}: {err}")
+                    if t["caption_attempts"] >= CAPTION_MAX_ATTEMPTS:
+                        break
+        if all(t.get("transcript") is not None for t in takes):
+            status = CAPTIONS_DONE
+        elif all(t.get("transcript") is not None or int(t.get("caption_attempts") or 0) >= CAPTION_MAX_ATTEMPTS
+                 for t in takes):
+            status = CAPTIONS_FAILED
+        else:
+            status = CAPTIONS_PENDING
+        cur.execute("""UPDATE creator_intros SET takes = %s::jsonb, captions_status = %s
+                       WHERE creator_id = %s AND updated_at = %s AND captions_status = 'pending'""",
+                    (json.dumps(takes), status, row["creator_id"], row["updated_at"]))
+        conn.commit()
+        stats["intros"] += 1
+        if status == CAPTIONS_DONE:
+            stats["done"] += 1
+        elif status == CAPTIONS_FAILED:
+            stats["failed"] += 1
+    return stats

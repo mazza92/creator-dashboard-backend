@@ -1343,6 +1343,16 @@ def approve_creator(creator_id):
             creator_id, admin_id, new_status, note,
             json.dumps({'manual_approval': True, 'as_pro': new_status == 'pro_approved'}),
         ))
+        # Approving the creator approves the intro they recorded at onboarding (services.creator_intro).
+        intro_approved = False
+        try:
+            from services.creator_intro import approve_pending_intro
+            cursor.execute("SAVEPOINT approve_intro")
+            intro_approved = approve_pending_intro(cursor, creator_id, admin_id)
+            cursor.execute("RELEASE SAVEPOINT approve_intro")
+        except Exception as intro_err:
+            print(f"[approve] intro approval skipped creator={creator_id}: {intro_err}")
+            cursor.execute("ROLLBACK TO SAVEPOINT approve_intro")
         conn.commit()
 
         emailed = False
@@ -1367,10 +1377,58 @@ def approve_creator(creator_id):
             'creator_id': creator_id,
             'status': new_status,
             'emailed': emailed,
+            'intro_approved': intro_approved,
             'approval': snapshot,
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@admin_creators_bp.route('/creators/intro-reviews', methods=['GET'])
+@admin_required
+def list_intro_reviews():
+    """Intros waiting for review, whatever the creator's own status (re-records after approval included).
+    ?status=pending_review (default) | approved | rejected, ?limit, ?offset."""
+    from services.creator_intro import pending_reviews
+    conn = None
+    try:
+        limit = max(1, min(int(request.args.get('limit', 50)), 200))
+        offset = max(0, int(request.args.get('offset', 0)))
+        conn = get_db_connection()
+        out = pending_reviews(conn, limit=limit, offset=offset,
+                              status=(request.args.get('status') or 'pending_review').strip().lower())
+        return jsonify({'success': True, **out, 'limit': limit, 'offset': offset})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+    finally:
+        if conn:
+            conn.close()
+
+
+@admin_creators_bp.route('/creators/<int:creator_id>/intro/review', methods=['POST'])
+@admin_required
+def review_creator_intro(creator_id):
+    """{decision: 'approve'|'reject', note?} -> {success, intro}. A rejection posts a Polly note to the creator."""
+    from services.creator_intro import review_intro
+    data = request.get_json(silent=True) or {}
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        admin_id = _admin_actor_id(cursor)
+        intro = review_intro(conn, creator_id, data.get('decision'), data.get('note'), admin_id=admin_id)
+        if intro is None:
+            return jsonify({'success': False, 'error': 'No intro for this creator'}), 404
+        return jsonify({'success': True, 'creator_id': creator_id, 'intro': intro})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+    finally:
+        if conn:
+            conn.close()
 
 
 @admin_creators_bp.route('/creators/<int:creator_id>/reject', methods=['POST'])

@@ -32,37 +32,35 @@ class Env(unittest.TestCase):
 
 class Script(unittest.TestCase):
     PROFILE = {"first_name": "emilie", "niche": '["Beauty & Skincare", "Lifestyle"]', "city": "Paris",
-               "country": "FR", "rates_reel": 180, "rates_tiktok": 150, "rates_photo": 0,
-               "kit_theme": {"services": [{"title": "Unboxings"}, {"title": "Tutorials"}, {"title": "Hauls"}]}}
+               "country": "FR", "rates_reel": 180}
 
-    def test_full_profile(self):
+    def test_sections(self):
         takes = ci.build_script(self.PROFILE)["takes"]
         self.assertEqual([t["n"] for t in takes], [1, 2, 3])
-        self.assertEqual([t["title"] for t in takes], ["Say hi", "Show a product", "Your offer"])
-        self.assertEqual(takes[0]["say"], "Hi, I'm Emilie, a skincare UGC creator in Paris.")
-        self.assertEqual(takes[0]["caption"], "Hi, I'm Emilie 👋")
-        self.assertIn("texture up close", takes[1]["say"])
-        self.assertIn("I film unboxings and how-to videos, from $150.", takes[2]["say"])
-        self.assertIn("send me a brief", takes[2]["say"])
-        self.assertEqual(takes[2]["caption"], "From $150 · send a brief")
+        self.assertEqual([t["title"] for t in takes], ["Meet me", "Show me in action", "Let's create together"])
+        self.assertEqual([t["caption"] for t in takes], [t["title"] for t in takes])
+        self.assertEqual([t["camera"] for t in takes], ["user", "environment_ok", "user"])
+        self.assertEqual(takes[0]["prompt"], "Tell brands your name, location and what you create.")
+        self.assertEqual(takes[0]["say"], "Hey, I'm Emilie! I'm a beauty and lifestyle creator based in Paris. "
+                                          "I love sharing products and experiences with my community.")
+        self.assertEqual(takes[1]["say"], "Here's how I'd introduce a product to my audience.")
+        self.assertTrue(takes[2]["say"].startswith("I love creating authentic, engaging content for brands."))
+        self.assertEqual(takes[2]["tip"], "Back to selfie. Smile, you're done after this one.")
         for t in takes:
-            self.assertLessEqual(len(t["say"].split()), ci.MAX_SAY_WORDS)
-            self.assertLessEqual(len(t["caption"]), ci.MAX_CAPTION)
-            self.assertTrue(t["tip"])
+            self.assertTrue(t["prompt"] and t["tip"])
+            self.assertNotIn("$", t["say"])  # rates are no longer part of the script
 
-    def test_empty_profile_falls_back(self):
+    def test_empty_profile_is_generic(self):
         takes = ci.build_script({})["takes"]
-        self.assertEqual(takes[0]["say"], "Hi, I'm a UGC creator.")
-        self.assertIn("Rates and examples are below, send me a brief.", takes[2]["say"])
-        self.assertEqual(takes[2]["caption"], "Send me a brief")
-        self.assertNotIn("$", takes[2]["say"])
+        self.assertEqual(takes[0]["say"], "Hey! I'm a content creator. "
+                                          "I love sharing products and experiences with my community.")
 
-    def test_country_when_no_city_and_other_niche(self):
-        takes = ci.build_script({"first_name": "Sam Lee", "creator_niches": ["Fashion & Style"], "country": "GB",
-                                 "kit_theme": json.dumps({"services": [{"title": "OOTD / try-on"}]})})["takes"]
-        self.assertEqual(takes[0]["say"], "Hi, I'm Sam, a fashion UGC creator in the United Kingdom.")
-        self.assertIn("fit and movement", takes[1]["say"])
-        self.assertTrue(takes[2]["say"].startswith("I film try-ons."))
+    def test_country_when_no_city(self):
+        say = ci.build_script({"first_name": "Sam Lee", "creator_niches": ["Fashion & Style"], "country": "GB",
+                               "kit_theme": json.dumps({})})["takes"][0]["say"]
+        self.assertTrue(say.startswith("Hey, I'm Sam! I'm a fashion creator based in the United Kingdom."))
+        say = ci.build_script({"creator_niches": ["Outdoor"]})["takes"][0]["say"]
+        self.assertTrue(say.startswith("Hey! I'm an outdoor creator."))
 
 
 class Urls(Env):
@@ -177,7 +175,8 @@ class KitLine(unittest.TestCase):
         self.assertIn("My media kit (rates, stats and recent videos)", kg.add_kit_link("Hi", self.URL))
 
     def test_with_kit_uses_intro(self):
-        with patch.object(kg, "ensure_kit", return_value="ana"), patch.object(ci, "has_intro", return_value=True):
+        with patch.object(kg, "ensure_kit", return_value="ana"), \
+                patch.object(ci, "has_approved_intro", return_value=True):
             out = kg.with_kit(object(), 7, "Hi team\n\nBest,\nAna")
         self.assertIn("My 30-second intro and media kit: https://newcollab.co/kit/ana", out)
 
@@ -252,7 +251,10 @@ class Db(Env):
         self.assertIsNone(ci.get_intro(self.conn, 7))
         intro = ci.save_intro(self.conn, 7, _takes(), f"{PUB}/7/{BATCH}/thumb.jpg")
         self.assertEqual([t["caption"] for t in intro["takes"]],
-                         ["Hi, I'm Emilie 👋", "Textures, up close", "From $150 · send a brief"])
+                         ["Meet me", "Show me in action", "Let's create together"])
+        self.assertEqual(intro["status"], "pending_review")
+        self.assertEqual(intro["captions_status"], "pending")
+        self.assertIsNone(intro["takes"][0]["transcript"])
         self.assertEqual(intro["thumb_url"], f"{PUB}/7/{BATCH}/thumb.jpg")
         self.assertTrue(intro["updated_at"])
         self.assertEqual(ci.get_intro(self.conn, 7)["takes"][2]["duration_ms"], 10000)
@@ -307,19 +309,24 @@ class Db(Env):
         self.assertFalse(rows[1]["has_intro"])
         self.assertIsNone(rows[1]["intro"])
 
-    def test_public_kit_payload_includes_intro(self):
+    def _public(self, slug):
         from flask import Flask
 
         import portfolio_routes as pr
-        ci.save_intro(self.conn, 7, _takes(), f"{PUB}/7/{BATCH}/thumb.jpg")
         app = Flask(__name__)
         app.register_blueprint(pr.portfolio_bp)
         ua = {"User-Agent": "Mozilla/5.0 (Macintosh) Chrome/120"}
         with patch.object(pr, "get_db_connection", side_effect=_conn), \
                 patch.object(pr, "_KIT_LAYOUT_READY", True), patch.object(pr, "_KIT_THEME_READY", True):
-            client = app.test_client()
-            data = client.get("/api/portfolio/public/emilie", headers=ua).get_json()
-            other = client.get("/api/portfolio/public/bo", headers=ua).get_json()
+            return app.test_client().get(f"/api/portfolio/public/{slug}", headers=ua).get_json()
+
+    def test_public_kit_payload_includes_only_an_approved_intro(self):
+        ci.save_intro(self.conn, 7, _takes(), f"{PUB}/7/{BATCH}/thumb.jpg")
+        self.assertIsNone(self._public("emilie")["intro"])  # pending review: not public yet
+        with patch.object(ci, "notify_rejection", return_value=True):
+            ci.review_intro(self.conn, 7, "approve", admin_id=1)
+        data = self._public("emilie")
+        other = self._public("bo")
         self.assertEqual(data["creator_id"], 7)
         self.assertEqual(data["intro"]["thumb_url"], f"{PUB}/7/{BATCH}/thumb.jpg")
         self.assertEqual([t["n"] for t in data["intro"]["takes"]], [1, 2, 3])
@@ -360,6 +367,126 @@ class Db(Env):
 
     def test_routes_need_a_creator(self):
         self.assertEqual(self._client(None).get("/api/creator/intro").status_code, 401)
+
+    def test_review_flow(self):
+        ci.save_intro(self.conn, 7, _takes(), None)
+        self.assertEqual(ci.pending_reviews(self.conn)["total"], 1)
+        with patch("services.polly_autopilot.post_thread_note", return_value=True) as note:
+            intro = ci.review_intro(self.conn, 7, "reject", "Your face is in shadow", admin_id=1)
+        self.assertEqual(intro["status"], "rejected")
+        self.assertEqual(intro["review_note"], "Your face is in shadow")
+        text = note.call_args.args[2]
+        self.assertTrue(text.startswith("Your intro needs a new take: Your face is in shadow."))
+        self.assertEqual(note.call_args.args[3][0]["href"], "/creator/dashboard/my-kit")
+        self.assertEqual(ci.pending_reviews(self.conn)["total"], 0)
+        self.assertEqual(ci.pending_reviews(self.conn, status="rejected")["intros"][0]["creator_id"], 7)
+        self.assertFalse(ci.has_approved_intro(self.conn, 7))
+        self.assertTrue(ci.has_intro(self.conn, 7))
+
+        # Re-recording goes back to review; approving makes it public / pitch-ready.
+        again = ci.save_intro(self.conn, 7, _takes(batch="ffffffff00000000"), None)
+        self.assertEqual(again["status"], "pending_review")
+        self.assertIsNone(again["review_note"])
+        row = ci.pending_reviews(self.conn)["intros"][0]
+        self.assertEqual((row["creator_id"], row["username"], row["approval_status"]), (7, "emilie", "pending"))
+        self.assertEqual(ci.review_intro(self.conn, 7, "approve")["status"], "approved")
+        self.assertTrue(ci.has_approved_intro(self.conn, 7))
+        with self.assertRaises(ValueError):
+            ci.review_intro(self.conn, 7, "maybe")
+        self.assertIsNone(ci.review_intro(self.conn, 8, "approve"))
+
+    def test_approving_a_creator_approves_a_pending_intro(self):
+        ci.save_intro(self.conn, 7, _takes(), None)
+        cur = self.conn.cursor(cursor_factory=RealDictCursor)
+        self.assertTrue(ci.approve_pending_intro(cur, 7, 1))
+        self.conn.commit()
+        self.assertEqual(ci.get_intro(self.conn, 7)["status"], "approved")
+        self.assertFalse(ci.approve_pending_intro(cur, 7, 1))  # nothing pending any more
+
+    def test_review_routes(self):
+        from flask import Flask
+
+        import routes.admin_creators as ac
+        ci.save_intro(self.conn, 7, _takes(), None)
+        app = Flask(__name__)
+        app.secret_key = "t"
+        app.register_blueprint(ac.admin_creators_bp)
+        # test_admin_creators_search imports the module with psycopg2 stubbed: give it the real cursor class.
+        with patch.object(ac, "get_db_connection", side_effect=_conn), patch.object(ac, "RealDictCursor", RealDictCursor), \
+                patch("services.admin_auth.session_user_is_admin", return_value=True), \
+                patch.object(ac, "session_user_is_admin", return_value=True), \
+                patch.object(ac, "admin_token_valid", return_value=True), \
+                patch.object(ac, "_admin_actor_id", return_value=1), \
+                patch.object(ci, "notify_rejection", return_value=True):
+            client = app.test_client()
+            listed = client.get("/api/admin/creators/intro-reviews").get_json()
+            self.assertEqual([r["creator_id"] for r in listed["intros"]], [7])
+            bad = client.post("/api/admin/creators/7/intro/review", json={"decision": "nope"})
+            self.assertEqual(bad.status_code, 400, bad.get_data(as_text=True))
+            missing = client.post("/api/admin/creators/8/intro/review", json={"decision": "approve"})
+            self.assertEqual(missing.status_code, 404)
+            done = client.post("/api/admin/creators/7/intro/review",
+                               json={"decision": "reject", "note": "Too dark"}).get_json()
+        self.assertEqual((done["intro"]["status"], done["intro"]["review_note"]), ("rejected", "Too dark"))
+
+    def test_captions_cron(self):
+        ci.save_intro(self.conn, 7, _takes(), None)
+        ci.save_intro(self.conn, 8, _takes(cid=8), None)
+        calls = []
+
+        def fake(url, mime):
+            calls.append(url)
+            if "/8/" in url and "take2" in url:
+                raise RuntimeError("gemini 500")
+            return f"said {url[-10:]}"
+
+        out = ci.run_captions(self.conn, transcribe=fake)
+        self.assertEqual(out["done"], 1)
+        intro = ci.get_intro(self.conn, 7)
+        self.assertEqual(intro["captions_status"], "done")
+        self.assertTrue(all(t["transcript"].startswith("said ") for t in intro["takes"]))
+        self.assertEqual(ci.get_intro(self.conn, 8)["captions_status"], "pending")  # take 2: 2 attempts so far
+        out = ci.run_captions(self.conn, transcribe=fake)  # third attempt fails -> give up
+        self.assertEqual(out["failed"], 1)
+        failed = ci.get_intro(self.conn, 8)
+        self.assertEqual(failed["captions_status"], "failed")
+        self.assertIsNone(failed["takes"][1]["transcript"])
+        self.assertEqual(failed["takes"][0]["transcript"][:5], "said ")
+        n = len(calls)
+        ci.run_captions(self.conn, transcribe=fake)
+        self.assertEqual(len(calls), n)  # nothing pending
+
+    def test_captions_skip_a_rerecorded_intro(self):
+        ci.save_intro(self.conn, 7, _takes(), None)
+
+        def rerecord_meanwhile(url, mime):
+            c = _conn()
+            c.cursor().execute("UPDATE creator_intros SET updated_at = NOW() + INTERVAL '1 second'")
+            c.commit()
+            c.close()
+            return "old words"
+
+        ci.run_captions(self.conn, transcribe=rerecord_meanwhile, max_takes=1)
+        intro = ci.get_intro(self.conn, 7)
+        self.assertEqual(intro["captions_status"], "pending")
+        self.assertIsNone(intro["takes"][0]["transcript"])
+
+    def test_transcribe_take_calls_gemini_inline(self):
+        video = MagicMock(status_code=200, content=b"\x00" * 100)
+        gem = MagicMock(status_code=200)
+        gem.json.return_value = {"candidates": [{"content": {"parts": [{"text": ' "Hey, I\'m Emilie!" \n'}]}}]}
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "k", "GEMINI_CAPTION_MODEL": "m-1"}), \
+                patch.object(ci.requests, "get", return_value=video), \
+                patch.object(ci.requests, "post", return_value=gem) as post:
+            text = ci.transcribe_take(f"{PUB}/7/{BATCH}/take1.webm", "video/webm")
+        self.assertEqual(text, "Hey, I'm Emilie!")
+        self.assertIn("/models/m-1:generateContent", post.call_args.args[0])
+        part = post.call_args.kwargs["json"]["contents"][0]["parts"][0]["inline_data"]
+        self.assertEqual(part["mime_type"], "video/webm")
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "k"}), \
+                patch.object(ci.requests, "get", return_value=MagicMock(status_code=200, content=b"x" * (21 << 20))):
+            with self.assertRaises(RuntimeError):
+                ci.transcribe_take(f"{PUB}/7/{BATCH}/take1.webm", "video/webm")
 
 
 if __name__ == "__main__":
