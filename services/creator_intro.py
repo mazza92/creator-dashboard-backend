@@ -617,12 +617,22 @@ def save_intro(conn, creator_id: int, takes: Any, thumb_url: Any = None) -> Dict
                    RETURNING takes, thumb_url, updated_at""",
                 (creator_id, json.dumps(clean), thumb_url or None, json.dumps(script)))
     row = cur.fetchone()
+    # Onboarding: a creator who already picked their niches (step 3) but had no intro was held back from
+    # review; the intro is the last thing missing, so it submits them now (same fields step 3 sets).
+    cur.execute("""UPDATE creators
+                   SET approval_status = 'pending', waitlist_joined_at = COALESCE(waitlist_joined_at, NOW())
+                   WHERE id = %s AND (approval_status IS NULL OR BTRIM(approval_status) = '')
+                     AND creator_niches IS NOT NULL AND COALESCE(array_length(creator_niches, 1), 0) > 0
+                   RETURNING id""", (creator_id,))
+    submitted = bool(cur.fetchone())
     conn.commit()
     if previous:
         old = set(_row_paths(previous.get("takes"), previous.get("thumb_url"), creator_id))
         new = set(_row_paths(clean, thumb_url, creator_id))
         delete_objects(old - new)
-    return serialize(row)
+    out = serialize(row)
+    out["submitted_for_review"] = submitted
+    return out
 
 
 def delete_intro(conn, creator_id: int) -> bool:

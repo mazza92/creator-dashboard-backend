@@ -3313,11 +3313,10 @@ def onboarding_step3():
 
         # New creators record their 30-second intro before they are submitted for review (Dec 2026).
         # Creators already submitted / approved (approval_status set) are not affected.
+        # Niches always save; without an intro the creator is not submitted yet (approval_status stays empty).
+        # Saving the intro (PUT /api/creator/intro) submits them for review.
         from services.creator_intro import intro_required_for
-        if intro_required_for(conn, user_id):
-            conn.close()
-            return jsonify({'error': 'intro_required',
-                            'message': 'Record your 30-second intro before you submit your profile.'}), 400
+        needs_intro = intro_required_for(conn, user_id)
 
         # Set both niche (JSON string for legacy) and creator_niches (array for For You)
         # This ensures consistency: For You page sees niches immediately
@@ -3327,10 +3326,12 @@ def onboarding_step3():
             SET niche = %s,
                 creator_niches = %s,
                 approval_status = CASE
+                    WHEN %s THEN approval_status
                     WHEN approval_status IS NULL OR BTRIM(approval_status) = '' THEN 'pending'
                     ELSE approval_status
                 END,
                 waitlist_joined_at = CASE
+                    WHEN %s THEN waitlist_joined_at
                     WHEN approval_status IS NULL OR BTRIM(approval_status) = ''
                         THEN COALESCE(waitlist_joined_at, NOW())
                     ELSE waitlist_joined_at
@@ -3338,7 +3339,7 @@ def onboarding_step3():
             WHERE user_id = %s
             RETURNING id
             ''',
-            (json.dumps(niches), niches, user_id)
+            (json.dumps(niches), niches, needs_intro, needs_intro, user_id)
         )
         result = cursor.fetchone()
 
@@ -3378,7 +3379,7 @@ def onboarding_step3():
             if land_manager
             else f'{base_url}/creator/dashboard/for-you'
         )
-        return jsonify({'ok': True, 'redirect': landing}), 200
+        return jsonify({'ok': True, 'redirect': landing, 'intro_required': bool(needs_intro)}), 200
 
     except Exception as e:
         app.logger.error(f"🔥 Error in onboarding step3: {str(e)}")

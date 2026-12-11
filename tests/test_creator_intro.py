@@ -196,7 +196,8 @@ CREATE TABLE creators (id int PRIMARY KEY, user_id int, username text, kit_slug 
     engagement_rate numeric, kit_published boolean, rates_reel int, rates_tiktok int, rates_photo int,
     rates_gifted boolean, kit_layout text, kit_theme jsonb, regions text, primary_age_range text,
     subscription_tier text, social_links text, social_handle text, social_platform text, social_media_count int,
-    total_likes int, social_oauth_videos jsonb, platforms text, city text, country text, approval_status text);
+    total_likes int, social_oauth_videos jsonb, platforms text, city text, country text, approval_status text,
+    waitlist_joined_at timestamptz);
 """
 
 
@@ -278,6 +279,23 @@ class Db(Env):
         self.assertFalse(ci.intro_required_for(self.conn, 99))
         ci.save_intro(self.conn, 8, _takes(cid=8), None)
         self.assertFalse(ci.intro_required_for(self.conn, 2))
+
+    def test_saving_the_intro_submits_an_onboarded_creator_for_review(self):
+        cur = self.conn.cursor()
+        cur.execute("UPDATE creators SET creator_niches = ARRAY['skincare'], approval_status = NULL WHERE id = 8")
+        self.conn.commit()
+        out = ci.save_intro(self.conn, 8, _takes(cid=8), None)
+        self.assertTrue(out["submitted_for_review"])
+        cur.execute("SELECT approval_status, waitlist_joined_at IS NOT NULL FROM creators WHERE id = 8")
+        self.assertEqual(cur.fetchone(), ("pending", True))
+        # Saving again (a retake) never re-submits or changes an existing status.
+        self.assertFalse(ci.save_intro(self.conn, 8, _takes(cid=8), None)["submitted_for_review"])
+
+    def test_no_niches_yet_means_not_submitted(self):
+        cur = self.conn.cursor()
+        cur.execute("UPDATE creators SET creator_niches = NULL, approval_status = NULL WHERE id = 8")
+        self.conn.commit()
+        self.assertFalse(ci.save_intro(self.conn, 8, _takes(cid=8), None)["submitted_for_review"])
 
     def test_admin_queue_rows(self):
         from routes.admin_creators import _attach_intros
