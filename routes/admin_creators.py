@@ -1239,6 +1239,14 @@ def get_approval_queue():
         conn = get_db_connection()
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         _ensure_review_columns(cursor)
+        # New signups who haven't recorded their required intro yet aren't ready for review.
+        try:
+            from services import creator_intro as _ci
+            if _ci._table_ready(cursor):
+                where_sql += f" AND NOT {_ci.intro_missing_sql('c')}"
+        except Exception as _err:
+            print(f"[admin_queue] intro filter skipped: {_err}")
+            conn.rollback()
         cursor.execute(f"""
             SELECT COUNT(*)::int AS total
             FROM creators c

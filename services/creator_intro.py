@@ -573,7 +573,9 @@ def save_intro(conn, creator_id: int, takes: Any, thumb_url: Any = None) -> Dict
     # review; the intro is the last thing missing, so it submits them now (same fields step 3 sets).
     cur.execute("""UPDATE creators
                    SET approval_status = 'pending', waitlist_joined_at = COALESCE(waitlist_joined_at, NOW())
-                   WHERE id = %s AND (approval_status IS NULL OR BTRIM(approval_status) = '')
+                   WHERE id = %s
+                     AND (approval_status IS NULL OR BTRIM(approval_status) = ''
+                          OR (approval_status = 'pending' AND waitlist_joined_at IS NULL))
                      AND creator_niches IS NOT NULL AND COALESCE(array_length(creator_niches, 1), 0) > 0
                    RETURNING id""", (creator_id,))
     submitted = bool(cur.fetchone())
@@ -603,17 +605,33 @@ def delete_intro(conn, creator_id: int) -> bool:
     return bool(row)
 
 
-def intro_required_for(conn, user_id: int) -> bool:
-    """Onboarding gate: a creator not yet submitted for review (approval_status empty) must have a complete intro.
+# Creators who signed up after the intro launch must record it before they reach review.
+INTRO_REQUIRED_SINCE = "2026-12-11 16:00:00+00"
+_DONE_STATUSES = ("approved", "pro_approved", "rejected")
 
-    Already-submitted / approved creators never are. Never raises: an error reads as 'not required'."""
+
+def intro_missing_sql(alias: str = "c") -> str:
+    """SQL condition: this creator must still record their intro (new signup, no intro, not decided yet).
+    Only valid when the creator_intros table exists (check _table_ready first)."""
+    return f"""(
+        {alias}.created_at >= TIMESTAMPTZ '{INTRO_REQUIRED_SINCE}'
+        AND COALESCE({alias}.approval_status, '') NOT IN {_DONE_STATUSES!r}
+        AND NOT EXISTS (SELECT 1 FROM creator_intros ci_req WHERE ci_req.creator_id = {alias}.id)
+    )"""
+
+
+def intro_required_for(conn, user_id: int) -> bool:
+    """Onboarding gate: a creator who signed up after the intro launch and is not approved / rejected must
+    have an intro. Signup already marks creators 'pending', so approval_status alone can't tell.
+    Never raises: an error reads as 'not required'."""
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
-        cur.execute("SELECT id, approval_status FROM creators WHERE user_id = %s", (user_id,))
+        cur.execute("""SELECT id, approval_status, created_at >= TIMESTAMPTZ %s AS is_new
+                       FROM creators WHERE user_id = %s""", (INTRO_REQUIRED_SINCE, user_id))
         row = cur.fetchone()
-        if not row:
+        if not row or not row.get("is_new"):
             return False
-        if str(row.get("approval_status") or "").strip():
+        if str(row.get("approval_status") or "").strip().lower() in _DONE_STATUSES:
             return False
         return load_intro(cur, row["id"]) is None
     except Exception as err:

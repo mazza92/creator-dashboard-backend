@@ -1922,6 +1922,12 @@ def get_profile():
                     profile_data['has_media_kit'] = bool(kit_published and post_count > 0)
                     profile_data['media_kit_url'] = f"https://newcollab.co/kit/{username}" if username else None
                     profile_data['portfolio_post_count'] = post_count
+                    # New creators must record their 30-second intro before review (onboarding sends them back).
+                    try:
+                        from services.creator_intro import intro_required_for
+                        profile_data['intro_required'] = intro_required_for(conn, user_id)
+                    except Exception:
+                        profile_data['intro_required'] = False
             else:  # brand
                 cursor.execute('SELECT *, logo AS image_profile FROM brands WHERE user_id = %s', (user_id,))
                 brand_data = cursor.fetchone() or {}
