@@ -14,21 +14,29 @@ from __future__ import annotations
 import threading
 
 import psycopg2
-from flask import g, has_request_context
+from flask import has_request_context, request
 
 _KEY = "_db_request_conns"
 _installed = False
+
+
+def _conns():
+    """This request's list. Kept in the request's WSGI environ, NOT flask.g: a request made inside another
+    request (e.g. pitch draft calling generate-pr-package through a test request context) shares the outer
+    app context and its g, so g-based tracking closed the outer request's connection mid-request (Dec 11)."""
+    env = request.environ
+    conns = env.get(_KEY)
+    if conns is None:
+        conns = []
+        env[_KEY] = conns
+    return conns
 
 
 def _remember(conn) -> None:
     if not has_request_context():
         return
     try:
-        conns = g.get(_KEY)
-        if conns is None:
-            conns = []
-            setattr(g, _KEY, conns)
-        conns.append((threading.get_ident(), conn))
+        _conns().append((threading.get_ident(), conn))
     except Exception:
         pass
 
@@ -36,7 +44,7 @@ def _remember(conn) -> None:
 def close_leftovers() -> int:
     """Close this thread's connections from the current request that are still open. Returns how many."""
     try:
-        conns = g.get(_KEY) or []
+        conns = list(_conns())
     except Exception:
         return 0
     me = threading.get_ident()
@@ -56,7 +64,7 @@ def close_leftovers() -> int:
         except Exception:
             pass
     try:
-        setattr(g, _KEY, keep)
+        request.environ[_KEY] = keep
     except Exception:
         pass
     return closed

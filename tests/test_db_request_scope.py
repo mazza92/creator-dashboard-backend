@@ -43,8 +43,9 @@ def test_other_threads_connections_are_not_closed():
     app = _app()
     from_thread = FakeConn()
     with app.test_request_context("/x"):
-        t = threading.Thread(target=lambda: scope.g.get(scope._KEY).append((-1, from_thread)))
         scope._remember(FakeConn())
+        conns = scope._conns()
+        t = threading.Thread(target=lambda: conns.append((-1, from_thread)))
         t.start(); t.join()
         app.do_teardown_request()
     assert from_thread.closed == 0
@@ -65,3 +66,19 @@ def test_install_wraps_psycopg2_connect_once():
             app.do_teardown_request()
         assert conn.closed == 1
         psycopg2.connect = fake  # restore the patched object for mock cleanup
+
+
+def test_nested_request_does_not_close_the_outer_requests_connection():
+    """Dec 11: pitch draft calls generate-pr-package through a nested request context; the nested teardown
+    closed the outer connection ('connection already closed', every pitch draft 500)."""
+    app = _app()
+    outer, inner = FakeConn(), FakeConn()
+    with app.test_request_context("/outer"):
+        scope._remember(outer)
+        with app.test_request_context("/inner"):
+            scope._remember(inner)
+            app.do_teardown_request()
+        assert inner.closed == 1
+        assert outer.closed == 0
+        app.do_teardown_request()
+    assert outer.closed == 1
