@@ -116,6 +116,10 @@ except Exception as exc:
 # Initialize Flask app
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 app = Flask(__name__)
+
+# Close DB connections a request opened and left open (pooler hit its 200-client limit on Dec 11).
+from services.db_request_scope import install as _install_db_request_scope
+_install_db_request_scope(app)
 app.logger.setLevel(logging.INFO)
 
 # Flask Session and JWT Configuration
