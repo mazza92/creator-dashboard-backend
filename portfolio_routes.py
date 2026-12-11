@@ -1055,6 +1055,17 @@ def get_kit_settings():
                 except Exception:
                     pass
 
+        # Portfolio strength (sidebar badge, home card) counts the 30-second intro.
+        try:
+            from services.creator_intro import load_intro
+            has_intro = load_intro(cursor, creator_id) is not None
+        except Exception:
+            has_intro = False
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
         cursor.close()
         conn.close()
 
@@ -1090,6 +1101,7 @@ def get_kit_settings():
         bio = (creator.get('bio') or '').strip() or scrape_bio
 
         return jsonify({
+            'has_intro': has_intro,
             'kit_tagline': creator['kit_tagline'],
             'kit_published': creator['kit_published'],
             'kit_published_at': creator['kit_published_at'].isoformat() if creator['kit_published_at'] else None,
