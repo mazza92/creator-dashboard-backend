@@ -48,7 +48,8 @@ def get_intro():
     if not creator_id:
         return _unauthorized()
     try:
-        return jsonify({"success": True, "intro": ci.get_intro(conn, creator_id),
+        # creator_id lets the recorder keep unsaved takes on the device per account (shared phones).
+        return jsonify({"success": True, "creator_id": creator_id, "intro": ci.get_intro(conn, creator_id),
                         "script": ci.script_for(conn, creator_id)})
     finally:
         conn.close()
