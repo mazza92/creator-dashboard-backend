@@ -37,7 +37,7 @@ class Script(unittest.TestCase):
     def test_sections(self):
         takes = ci.build_script(self.PROFILE)["takes"]
         self.assertEqual([t["n"] for t in takes], [1, 2, 3])
-        self.assertEqual([t["title"] for t in takes], ["Meet me", "Show me in action", "Let's create together"])
+        self.assertEqual([t["title"] for t in takes], ["Meet me", "Product example", "Let's create together"])
         self.assertEqual([t["caption"] for t in takes], [t["title"] for t in takes])
         self.assertEqual([t["camera"] for t in takes], ["user", "environment_ok", "user"])
         self.assertEqual(takes[0]["prompt"], "Tell brands your name, location and what you create.")
@@ -251,7 +251,7 @@ class Db(Env):
         self.assertIsNone(ci.get_intro(self.conn, 7))
         intro = ci.save_intro(self.conn, 7, _takes(), f"{PUB}/7/{BATCH}/thumb.jpg")
         self.assertEqual([t["caption"] for t in intro["takes"]],
-                         ["Meet me", "Show me in action", "Let's create together"])
+                         ["Meet me", "Product example", "Let's create together"])
         self.assertEqual(intro["status"], "pending_review")
         self.assertEqual(intro["captions_status"], "pending")
         self.assertIsNone(intro["takes"][0]["transcript"])

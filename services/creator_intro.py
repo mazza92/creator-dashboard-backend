@@ -6,7 +6,7 @@ kit (/kit/<slug>) answers that before they scroll; admins see it when approving;
 "Your 30-second creator introduction": three sections, each its own recording of up to 10 s. Creators get a
 prompt and an example line (personalised with name / niches / city), never a script to read:
   1 "Meet me"                name, location, what they create (front camera)
-  2 "Show me in action"      any product near them, shown as they would to their audience (back camera ok)
+  2 "Product example"      any product near them, shown as they would to their audience (back camera ok)
   3 "Let's create together"  they'd love to work with brands (front camera)
 
 Moderation: a saved intro is ``pending_review`` until an admin approves it (approving a pending creator approves
@@ -357,7 +357,7 @@ SECTIONS = (
     {"n": 1, "title": "Meet me", "camera": "user",
      "prompt": "Tell brands your name, location and what you create.",
      "tip": "Selfie, phone at eye level, good light."},
-    {"n": 2, "title": "Show me in action", "camera": "environment_ok",
+    {"n": 2, "title": "Product example", "camera": "environment_ok",
      "prompt": "Grab any product near you and show it the way you would to your audience.",
      "say": "Here's how I'd introduce a product to my audience.",
      "tip": "Skincare, coffee, makeup, a snack: anything works. Keep it natural, not an ad."},
