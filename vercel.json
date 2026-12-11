@@ -65,11 +65,11 @@
     },
     {
       "path": "/api/public/cron/tiktok-media",
-      "schedule": "*/10 * * * *"
+      "schedule": "4-59/10 * * * *"
     },
     {
       "path": "/api/polly/cron/brand-tags",
-      "schedule": "*/5 * * * *"
+      "schedule": "3-59/5 * * * *"
     },
     {
       "path": "/api/atlas/cron/recompute",
@@ -77,11 +77,11 @@
     },
     {
       "path": "/api/local/cron/enrich",
-      "schedule": "*/5 * * * *"
+      "schedule": "2-59/5 * * * *"
     },
     {
       "path": "/api/public/cron/brand-descriptions",
-      "schedule": "*/10 * * * *"
+      "schedule": "7-59/10 * * * *"
     },
     {
       "path": "/api/public/cron/indexnow",
