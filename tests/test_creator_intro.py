@@ -196,7 +196,7 @@ CREATE TABLE creators (id int PRIMARY KEY, user_id int, username text, kit_slug 
     rates_gifted boolean, kit_layout text, kit_theme jsonb, regions text, primary_age_range text,
     subscription_tier text, social_links text, social_handle text, social_platform text, social_media_count int,
     total_likes int, social_oauth_videos jsonb, platforms text, city text, country text, approval_status text,
-    waitlist_joined_at timestamptz);
+    waitlist_joined_at timestamptz, created_at timestamptz DEFAULT NOW());
 """
 
 
@@ -276,11 +276,43 @@ class Db(Env):
         self.assertEqual(ci.load_intros(cur, [7, 8]), {})
 
     def test_onboarding_gate(self):
-        self.assertTrue(ci.intro_required_for(self.conn, 2))   # not yet submitted, no intro
-        self.assertFalse(ci.intro_required_for(self.conn, 1))  # already pending review: unaffected
+        cur = self.conn.cursor()
+        self.assertTrue(ci.intro_required_for(self.conn, 2))   # new signup, no intro
+        # Signup marks creators 'pending' straight away: still required.
+        cur.execute("UPDATE creators SET approval_status = 'pending' WHERE id = 8"); self.conn.commit()
+        self.assertTrue(ci.intro_required_for(self.conn, 2))
+        # Creators from before the launch, or already approved / rejected, are not affected.
+        cur.execute("UPDATE creators SET created_at = '2026-11-01' WHERE id = 8"); self.conn.commit()
+        self.assertFalse(ci.intro_required_for(self.conn, 2))
+        cur.execute("UPDATE creators SET created_at = NOW(), approval_status = 'approved' WHERE id = 8")
+        self.conn.commit()
+        self.assertFalse(ci.intro_required_for(self.conn, 2))
+        cur.execute("UPDATE creators SET approval_status = 'pending' WHERE id = 8"); self.conn.commit()
         self.assertFalse(ci.intro_required_for(self.conn, 99))
         ci.save_intro(self.conn, 8, _takes(cid=8), None)
         self.assertFalse(ci.intro_required_for(self.conn, 2))
+
+    def test_intro_missing_sql(self):
+        ci.ensure_tables(self.conn)
+        cur = self.conn.cursor()
+        cur.execute("UPDATE creators SET approval_status = 'pending', created_at = NOW()")
+        self.conn.commit()
+        q = f"SELECT c.id FROM creators c WHERE {ci.intro_missing_sql('c')} ORDER BY c.id"
+        cur.execute(q)
+        before = [r[0] for r in cur.fetchall()]
+        self.assertIn(8, before)
+        ci.save_intro(self.conn, 8, _takes(cid=8), None)
+        cur.execute(q)
+        self.assertNotIn(8, [r[0] for r in cur.fetchall()])
+
+    def test_saving_the_intro_submits_a_pending_signup(self):
+        cur = self.conn.cursor()
+        cur.execute("""UPDATE creators SET creator_niches = ARRAY['skincare'], approval_status = 'pending',
+                       waitlist_joined_at = NULL WHERE id = 8""")
+        self.conn.commit()
+        self.assertTrue(ci.save_intro(self.conn, 8, _takes(cid=8), None)["submitted_for_review"])
+        cur.execute("SELECT waitlist_joined_at FROM creators WHERE id = 8")
+        self.assertIsNotNone(cur.fetchone()[0])
 
     def test_saving_the_intro_submits_an_onboarded_creator_for_review(self):
         cur = self.conn.cursor()
