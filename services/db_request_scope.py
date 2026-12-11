@@ -81,4 +81,5 @@ def install(app) -> None:
     def _close_request_db_connections(_exc=None):
         n = close_leftovers()
         if n:
-            print(f"[db] closed {n} leftover connection(s) after request")
+            from flask import request
+            print(f"[db] closed {n} leftover connection(s) after {request.method} {request.path}")
