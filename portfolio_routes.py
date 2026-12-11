@@ -1055,6 +1055,20 @@ def get_kit_settings():
                 except Exception:
                     pass
 
+        # Portfolio strength (sidebar badge, home card) counts the 30-second intro.
+        try:
+            from services.creator_intro import load_intro
+            own_intro = load_intro(cursor, creator_id)
+            has_intro = own_intro is not None  # saved, whatever its review status
+            intro_status = own_intro['status'] if own_intro else None
+        except Exception:
+            has_intro = False
+            intro_status = None
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
         cursor.close()
         conn.close()
 
@@ -1090,6 +1104,8 @@ def get_kit_settings():
         bio = (creator.get('bio') or '').strip() or scrape_bio
 
         return jsonify({
+            'has_intro': has_intro,
+            'intro_status': intro_status,
             'kit_tagline': creator['kit_tagline'],
             'kit_published': creator['kit_published'],
             'kit_published_at': creator['kit_published_at'].isoformat() if creator['kit_published_at'] else None,
@@ -1750,6 +1766,7 @@ def get_public_kit(slug):
                 except Exception:
                     conn.rollback()
                 public = _free_portfolio_public(free_row)
+                public.setdefault('intro', None)
                 cursor.close()
                 conn.close()
                 return jsonify(public)
@@ -1879,6 +1896,18 @@ def get_public_kit(slug):
             except Exception:
                 pass
 
+        # The creator's 30-second intro (services.creator_intro), shown at the top of the kit.
+        intro = None
+        try:
+            from services.creator_intro import load_intro
+            intro = load_intro(cursor, creator['id'], approved_only=True)  # only a reviewed intro is public
+        except Exception as intro_err:
+            print(f"[PUBLIC_KIT] intro lookup: {intro_err}")
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
         cursor.close()
         conn.close()
 
@@ -1999,6 +2028,7 @@ def get_public_kit(slug):
             'social_profiles': social_profiles,
             'posts': serialized_posts,
             'posts_source': posts_source,
+            'intro': intro,
         })
 
     except Exception as e:

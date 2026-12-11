@@ -60,6 +60,7 @@ from routes.signup_attribution import signup_attribution_bp
 from routes.polly_autopilot import autopilot_bp
 from routes.creator_tracker import tracker_bp
 from routes.daily_brief import brief_bp
+from routes.creator_intro import creator_intro_bp
 from routes.integrations import integrations_bp, wellknown_bp
 from brand_apply_routes import brand_apply_bp
 from brand_pr_roster_routes import brand_pr_roster_bp, admin_brand_pr_bp
@@ -374,6 +375,7 @@ app.register_blueprint(signup_attribution_bp)
 app.register_blueprint(autopilot_bp)
 app.register_blueprint(tracker_bp)
 app.register_blueprint(brief_bp)
+app.register_blueprint(creator_intro_bp)
 app.register_blueprint(integrations_bp)
 app.register_blueprint(brand_scan_bp)
 app.register_blueprint(brand_workspace_bp)
@@ -3309,6 +3311,13 @@ def onboarding_step3():
         conn = get_db_connection()
         cursor = conn.cursor(cursor_factory=RealDictCursor)
 
+        # New creators record their 30-second intro before they are submitted for review (Dec 2026).
+        # Creators already submitted / approved (approval_status set) are not affected.
+        # Niches always save; without an intro the creator is not submitted yet (approval_status stays empty).
+        # Saving the intro (PUT /api/creator/intro) submits them for review.
+        from services.creator_intro import intro_required_for
+        needs_intro = intro_required_for(conn, user_id)
+
         # Set both niche (JSON string for legacy) and creator_niches (array for For You)
         # This ensures consistency: For You page sees niches immediately
         cursor.execute(
@@ -3317,10 +3326,12 @@ def onboarding_step3():
             SET niche = %s,
                 creator_niches = %s,
                 approval_status = CASE
+                    WHEN %s THEN approval_status
                     WHEN approval_status IS NULL OR BTRIM(approval_status) = '' THEN 'pending'
                     ELSE approval_status
                 END,
                 waitlist_joined_at = CASE
+                    WHEN %s THEN waitlist_joined_at
                     WHEN approval_status IS NULL OR BTRIM(approval_status) = ''
                         THEN COALESCE(waitlist_joined_at, NOW())
                     ELSE waitlist_joined_at
@@ -3328,7 +3339,7 @@ def onboarding_step3():
             WHERE user_id = %s
             RETURNING id
             ''',
-            (json.dumps(niches), niches, user_id)
+            (json.dumps(niches), niches, needs_intro, needs_intro, user_id)
         )
         result = cursor.fetchone()
 
@@ -3368,7 +3379,7 @@ def onboarding_step3():
             if land_manager
             else f'{base_url}/creator/dashboard/for-you'
         )
-        return jsonify({'ok': True, 'redirect': landing}), 200
+        return jsonify({'ok': True, 'redirect': landing, 'intro_required': bool(needs_intro)}), 200
 
     except Exception as e:
         app.logger.error(f"🔥 Error in onboarding step3: {str(e)}")
