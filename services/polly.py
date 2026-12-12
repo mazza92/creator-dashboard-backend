@@ -1465,6 +1465,7 @@ def apply_gifted_ask_to_pitch(
         loc_m = re.search(r"shipping to ([^\n.]+)", body, re.I)
         if loc_m:
             loc = loc_m.group(1).strip()
+    loc = re.sub(r"(?i)\s+if you want it in-shot\.?$", "", loc).strip()  # from a paid line
     if not loc or is_location_placeholder(loc):
         loc = LOCATION_PLACEHOLDER
     gifted_line = f"No fee. Just product + shipping to {loc}."

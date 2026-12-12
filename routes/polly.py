@@ -3172,6 +3172,37 @@ def _pitch_style(pitch, notes):
             "angle": meta.get("structure") or prof.get("structure") or "idea_first"}
 
 
+@polly_bp.route("/pitch/offer", methods=["POST"])
+def pitch_offer():
+    """Welcome preview switch: the same pitch with a gifted or a paid UGC ask (the creator's own rate). Rewrites
+    only the offer line and subject with the converters Autopilot uses: no AI call, no credit, nothing saved."""
+    from services.polly import apply_gifted_ask_to_pitch, apply_paid_ask_to_pitch
+
+    creator_id, conn, creator = _creator_auth()
+    if not creator_id:
+        return jsonify({"success": False, "error": "Not authenticated"}), 401
+    try:
+        body = request.get_json(silent=True) or {}
+        offer = str(body.get("offer") or "").lower()
+        pitch = {"subject": str(body.get("subject") or "")[:300], "body": str(body.get("body") or "")[:6000]}
+        if offer not in ("gifted", "paid") or not pitch["body"].strip():
+            return jsonify({"success": False, "error": "bad_request"}), 400
+        if offer == "paid":
+            scrape = _load_scrape(conn, (creator or {}).get("user_id") or session.get("user_id")) or {}
+            out = apply_paid_ask_to_pitch(pitch, kit=load_kit_snapshot(conn, creator_id, scrape), scrape=scrape)
+        else:
+            out = dict(apply_gifted_ask_to_pitch(pitch) or {})
+            # Keep the creator's own subject unless it talks money (the gifted default subject is generic).
+            if pitch["subject"] and not re.search(r"(?i)\b(paid|rate|fee)\b|\$", pitch["subject"]):
+                out["subject"] = pitch["subject"]
+        _log_polly_event(creator_id, "welcome_offer_switch", {"offer": offer})
+        return jsonify({"success": True, "offer": offer,
+                        "pitch": {"subject": (out or {}).get("subject") or pitch["subject"],
+                                  "body": (out or {}).get("body") or pitch["body"]}})
+    finally:
+        conn.close()
+
+
 @polly_bp.route("/pitch/draft", methods=["POST"])
 def pitch_draft():
     """Brands directory, last step: Polly writes the pitch right there instead of sending the creator to chat.
