@@ -55,10 +55,11 @@ FILL_BLOCKED_WAIT = timedelta(hours=5)
 WARMUP_DAYS = timedelta(days=3)
 WARMUP_PER_DAY = 2
 FIRST_SEND_GAP = timedelta(minutes=10)
-# 7-day trial (start choice test, Nov 2026): the trial has to show results inside a week, so trialists get the
-# 20-a-day plan on all 7 days with a faster ramp than the 2-a-day warmup (pitches on day 1, 2, 3, 4, 5+).
-# Their saved plan applies again once the trial converts.
-TRIAL_RAMP = (5, 8, 12, 18, 20)
+# 7-day trial (start choice test, Nov 2026): trialists send on all 7 days. Dec 2026: the free week is a taste, not
+# the full plan (it used to ramp to 20 a day, ~100 pitches in the week): 3, 4, then 5 a day, ~32 in the week.
+# Their saved plan (up to 20 a day) applies once the trial converts.
+TRIAL_RAMP = (3, 4, 5)
+TRIAL_MAX_PER_DAY = TRIAL_RAMP[-1]
 ALL_DAYS = (0, 1, 2, 3, 4, 5, 6)
 
 REPLIED_EVENTS = ("brand_replied_interested", "brand_replied_question", "brand_replied_rejected")
@@ -470,7 +471,7 @@ def approve(conn, creator_id: int, item_ids: List[int], now: Optional[datetime] 
     )
     rows = [r["id"] for r in cur.fetchall()]
     if prefs.get("trial_started_at"):
-        # Trial: each day follows the ramp (5, 8, 12, 18, then 20), counting what that day already holds.
+        # Trial: each day follows the ramp (3, 4, then 5), counting what that day already holds.
         since = gmail_connected_at(conn, creator_id) or prefs["trial_started_at"]
         slots = trial_slots(len(rows), now, since, booked_per_day(conn, creator_id, now),
                             first=_never_sent(conn, creator_id))
@@ -537,7 +538,7 @@ def daily_sends(conn, creator_id: int, prefs: Dict[str, Any], now: datetime) -> 
 
 
 def trial_daily_sends(since: datetime, now: datetime) -> int:
-    """Trial ramp by day since Gmail was connected (or the trial began): 5, 8, 12, 18, then 20."""
+    """Trial ramp by day since Gmail was connected (or the trial began): 3, 4, then 5 a day."""
     since = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
     day = max(0, (now - since).days)
     return TRIAL_RAMP[min(day, len(TRIAL_RAMP) - 1)]

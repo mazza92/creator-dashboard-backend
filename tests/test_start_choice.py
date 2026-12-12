@@ -157,12 +157,12 @@ def test_trial_ramp_and_weekends():
     from services import polly_autopilot as pa
     start = datetime(2026, 11, 27, 14, tzinfo=timezone.utc)  # a Friday
     assert [pa.trial_daily_sends(start, start + timedelta(days=d, hours=1)) for d in range(7)] == \
-        [5, 8, 12, 18, 20, 20, 20]
+        [3, 4, 5, 5, 5, 5, 5]
     slots = pa.next_slots(6, start, days=list(pa.ALL_DAYS), per_day=2)
     assert {s.weekday() for s in slots} & {5, 6}  # Saturday and Sunday get sends during the trial
 
 
-def test_trial_settings_use_20_a_day_on_all_days():
+def test_trial_sends_every_day_but_capped_to_a_taste():
     from services import polly_autopilot as pa
     started = datetime.now(timezone.utc) - timedelta(days=1)
     with mock.patch.object(pa, 'ensure_autopilot_tables'), \
@@ -176,7 +176,8 @@ def test_trial_settings_use_20_a_day_on_all_days():
     assert prefs['monthly_target'] == pa.TARGET_MAX
     assert prefs['send_days'] == list(pa.ALL_DAYS)
     with mock.patch.object(pa, 'gmail_connected_at', return_value=started):
-        assert pa.daily_sends(conn, 5, prefs, started + timedelta(hours=2)) == 5
+        assert pa.daily_sends(conn, 5, prefs, started + timedelta(hours=2)) == 3
+        assert pa.daily_sends(conn, 5, prefs, started + timedelta(days=6)) == pa.TRIAL_MAX_PER_DAY == 5
 
 
 def test_pro_balance_carries_trial_days_left():
@@ -201,7 +202,7 @@ def test_trial_slots_follow_the_ramp_day_by_day():
     slots = pa.trial_slots(70, now, since, {}, first=True, rng=random.Random(1))
     per_day = Counter(s.date() for s in slots)
     days = sorted(per_day)
-    assert [per_day[d] for d in days[:6]] == [5, 8, 12, 18, 20, 7]
+    assert [per_day[d] for d in days[:6]] == [3, 4, 5, 5, 5, 5]  # a taste, never the 20-a-day plan
     # The first pitches go out minutes after connecting.
     assert slots[0] - now <= pa.FIRST_SEND_GAP
 
@@ -212,12 +213,13 @@ def test_trial_slots_count_what_a_day_already_holds():
     from services import polly_autopilot as pa
     since = datetime(2026, 11, 25, 0, 27, tzinfo=timezone.utc)
     now = datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc)
-    booked = {now.date(): 5, (now + timedelta(days=1)).date(): 6}
+    booked = {now.date(): 3, (now + timedelta(days=1)).date(): 2}
     slots = pa.trial_slots(10, now, since, booked, rng=random.Random(2))
     per_day = Counter(s.date() for s in slots)
-    assert now.date() not in per_day            # day 1 already has its 5
-    assert per_day[(now + timedelta(days=1)).date()] == 2   # day 2 cap 8, 6 booked
-    assert per_day[(now + timedelta(days=2)).date()] == 8   # day 3: rest of this batch (cap 12)
+    assert now.date() not in per_day            # day 1 already has its 3
+    assert per_day[(now + timedelta(days=1)).date()] == 2   # day 2 cap 4, 2 booked
+    assert per_day[(now + timedelta(days=2)).date()] == 5   # day 3 cap 5
+    assert per_day[(now + timedelta(days=3)).date()] == 3   # rest of this batch
     assert all(pa.SEND_WINDOW_UTC[0] <= s.hour < pa.SEND_WINDOW_UTC[1] for s in slots)
 
 
