@@ -317,6 +317,18 @@ class LocalRoutesTests(unittest.TestCase):
         self.assertTrue(resp.get_json()["paywall"])
         self.assertEqual(self._post({"spot_id": 1})[0].status_code, 200)  # redrafting a pitched spot stays free
 
+    def test_creator_being_verified_reads_the_pitch_but_gets_no_way_to_send_it(self):
+        from unittest.mock import patch
+        with patch("services.verification.is_unverified", return_value=True):
+            resp, saved = self._post({"spot_id": 1})
+        data = resp.get_json()
+        self.assertEqual(resp.status_code, 200, data)
+        self.assertTrue(data["verification_locked"])
+        self.assertTrue(data["pitch"]["body"])
+        self.assertEqual((data["pitch"]["email"], data["pitch"]["mailto"], data["pitch"]["dm"]), ("", None, ""))
+        self.assertEqual(saved, {})              # nothing in the outbox for Send
+        self.assertEqual(data["free_left"], 3)   # no free local pitch spent
+
 
 class SuggestionTests(unittest.TestCase):
     def setUp(self):
