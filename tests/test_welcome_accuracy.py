@@ -75,3 +75,19 @@ class WelcomeTags(unittest.TestCase):
         from services.creator_tracker import welcome_tags
         self.assertEqual(welcome_tags("fashion", ["fashion", "travel"], "travel"), ["Travel", "Fashion"])
         self.assertEqual(welcome_tags("other", [], None), [])
+
+
+class WelcomeOfferSwitchTest(unittest.TestCase):
+    """The welcome preview switch converts the same pitch between a gifted and a paid ask, both ways, cleanly."""
+
+    def test_round_trip_keeps_the_place_clean(self):
+        from services.polly import apply_gifted_ask_to_pitch, apply_paid_ask_to_pitch
+        gifted = {"subject": "Video idea for What The Foundation",
+                  "body": "Hi team,\n\nAn idea.\n\nNo fee. Just product + shipping to France.\n\nWorth a try?\nMahery"}
+        paid = apply_paid_ask_to_pitch(gifted, kit={"rates": {"tiktok": 100}}, scrape={})
+        self.assertIn("Rate: $100 for 1 organic post + 2 UGC files", paid["body"])
+        self.assertNotIn("No fee", paid["body"])
+        back = apply_gifted_ask_to_pitch(paid)
+        self.assertIn("No fee. Just product + shipping to France.", back["body"])
+        self.assertNotIn("in-shot", back["body"])
+        self.assertNotIn("Rate:", back["body"])
