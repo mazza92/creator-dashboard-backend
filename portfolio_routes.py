@@ -79,6 +79,7 @@ def get_creator_id_from_session():
 
 from media_proxy_routes import fetch_post_preview_bytes, to_proxied_media_url
 from services.public_brand_guard import scraper_rate_limit
+from services.creator_intro import intro_eligible as _intro_eligible
 from services.public_kit import (
     apply_live_followers,
     build_public_socials,
@@ -1015,7 +1016,7 @@ def get_kit_settings():
                 c.social_platform, c.social_handle,
                 c.social_follower_count, c.followers_count,
                 c.social_media_count, c.total_likes, c.engagement_rate, c.social_oauth_videos,
-                c.bio, c.image_profile,
+                c.bio, c.image_profile, c.approval_status,
                 NULLIF(BTRIM(COALESCE(u.first_name, '')), '') AS first_name,
                 NULLIF(BTRIM(COALESCE(u.last_name, '')), '') AS last_name
             FROM creators c
@@ -1106,6 +1107,7 @@ def get_kit_settings():
         return jsonify({
             'has_intro': has_intro,
             'intro_status': intro_status,
+            'intro_eligible': _intro_eligible(creator.get('approval_status')),
             'kit_tagline': creator['kit_tagline'],
             'kit_published': creator['kit_published'],
             'kit_published_at': creator['kit_published_at'].isoformat() if creator['kit_published_at'] else None,

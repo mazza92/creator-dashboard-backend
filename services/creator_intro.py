@@ -605,9 +605,17 @@ def delete_intro(conn, creator_id: int) -> bool:
     return bool(row)
 
 
-# Creators who signed up after the intro launch must record it before they reach review.
+# Dec 12: the intro left signup (too many dropped signups). It's an optional portfolio step for approved
+# creators now. Flip this back to True to require it at signup again (gate + review-queue filter).
+INTRO_REQUIRED_AT_SIGNUP = False
+# Creators who signed up after the intro launch must record it before they reach review (when required).
 INTRO_REQUIRED_SINCE = "2026-12-11 16:00:00+00"
 _DONE_STATUSES = ("approved", "pro_approved", "rejected")
+
+
+def intro_eligible(approval_status) -> bool:
+    """Who is offered the intro (portfolio wizard / card): approved creators only."""
+    return str(approval_status or "").strip().lower() in ("approved", "pro_approved")
 
 
 def intro_missing_sql(alias: str = "c") -> str:
@@ -624,6 +632,8 @@ def intro_required_for(conn, user_id: int) -> bool:
     """Onboarding gate: a creator who signed up after the intro launch and is not approved / rejected must
     have an intro. Signup already marks creators 'pending', so approval_status alone can't tell.
     Never raises: an error reads as 'not required'."""
+    if not INTRO_REQUIRED_AT_SIGNUP:
+        return False
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
         cur.execute("""SELECT id, approval_status, created_at >= TIMESTAMPTZ %s AS is_new

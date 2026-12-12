@@ -275,6 +275,15 @@ class Db(Env):
         self.assertIsNone(ci.load_intro(cur, 7))
         self.assertEqual(ci.load_intros(cur, [7, 8]), {})
 
+    def test_intro_is_optional_at_signup(self):
+        self.assertFalse(ci.INTRO_REQUIRED_AT_SIGNUP)
+        self.assertFalse(ci.intro_required_for(self.conn, 2))
+        self.assertTrue(ci.intro_eligible('approved'))
+        self.assertTrue(ci.intro_eligible('pro_approved'))
+        self.assertFalse(ci.intro_eligible('pending'))
+        self.assertFalse(ci.intro_eligible(None))
+
+    @patch.object(ci, "INTRO_REQUIRED_AT_SIGNUP", True)
     def test_onboarding_gate(self):
         cur = self.conn.cursor()
         self.assertTrue(ci.intro_required_for(self.conn, 2))   # new signup, no intro
