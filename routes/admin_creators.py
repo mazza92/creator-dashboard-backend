@@ -1242,7 +1242,7 @@ def get_approval_queue():
         # New signups who haven't recorded their required intro yet aren't ready for review.
         try:
             from services import creator_intro as _ci
-            if _ci._table_ready(cursor):
+            if _ci.INTRO_REQUIRED_AT_SIGNUP and _ci._table_ready(cursor):
                 where_sql += f" AND NOT {_ci.intro_missing_sql('c')}"
         except Exception as _err:
             print(f"[admin_queue] intro filter skipped: {_err}")
