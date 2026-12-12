@@ -161,6 +161,15 @@ def post_pitch_draft(conn, creator_id):
     if problems:
         print(f"[local] pitch issues for spot {spot_id}: {problems}")
         return jsonify({"success": False, "error": "Could not write this pitch. Try another spot."}), 422
+    # Same rule as brands (services.verification): a creator still being verified reads and edits the pitch, but
+    # gets no inbox, no mailto and no DM to send, and nothing is spent or recorded.
+    from services.verification import MESSAGE as VERIFY_MESSAGE, is_unverified
+    if is_unverified(conn, creator_id):
+        return jsonify({"success": True, "verification_locked": True, "message": VERIFY_MESSAGE, "pitch": {
+            "brand_id": None, "brand_name": spot["name"], "email": "", "subject": pitch["subject"],
+            "body": pitch["body"], "local": True, "spot_id": spot_id, "followup": pitch["followup"], "dm": "",
+            "instagram": "", "mailto": None, "locked": "verification",
+        }, "offer": pitch["offer"], "gmail_connected": False, **ls.allowance(conn, place)})
     brand_id = ls.promote(conn, spot)
     ls.record_pitch(conn, creator_id, spot, brand_id, pitch["offer"]["kind"])
     email = spot.get("contact_email") or spot.get("email") or ""
