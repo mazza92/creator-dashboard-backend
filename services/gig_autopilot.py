@@ -171,6 +171,21 @@ def _brief(opp: Dict[str, Any]) -> Dict[str, str]:
     return {"summary": summary, "pay": pay}
 
 
+_GENERIC_TITLE = re.compile(r"(?i)^(creator|creators|ugc|ugc creator|campaign|creator campaign|brief|video|videos|"
+                            r"content|paid|paid ugc|tbd|n/?a)$")
+
+
+def _clean_title(raw: str) -> str:
+    """A scraped brief title we can say back to the brand, or '' (Dec 2026 audit: 'your paid UGC brief for $350',
+    '... for Creator', '... for Whipp Creator Campaign (FB')."""
+    title = re.sub(r"\s+", " ", str(raw or "")).strip(" -:|–—")
+    title = re.sub(r"\s*[:\-–—]\s*\$[\d,.]+[kK]?\s*$", "", title)          # 'Couples Fitness App: $600'
+    title = re.sub(r"\s*\([^)]*$", "", title).strip()                         # unclosed '(FB'
+    if not title or re.fullmatch(r"[$€£]?\s*[\d,.]+\s*[kK]?", title) or _GENERIC_TITLE.match(title):
+        return ""
+    return title
+
+
 def _name(raw: Any) -> str:
     name = str(raw or "").strip()
     return name[:1].upper() + name[1:] if name else ""
@@ -186,6 +201,7 @@ def compose(opp: Dict[str, Any], creator: Dict[str, Any], stats: Optional[Dict[s
     pay = _brief(opp)["pay"]
     niche = " and ".join((creator.get("niches") or [])[:2]) or "UGC"
     lines = [f"Hi {brand} team,", ""]
+    product = _clean_title(product)
     target = f"{product} " if product and product.lower() != brand.lower() else ""
     lines.append(f"I saw your paid UGC brief for {target or brand + ' '}and I'd love to make it for you.".replace("  ", " "))
     proof = []
@@ -214,7 +230,7 @@ def compose(opp: Dict[str, Any], creator: Dict[str, Any], stats: Optional[Dict[s
     lines.append(f"I can start this week{budget} and send a first draft fast. Shall I go ahead?")
     lines += ["", "Thanks,"] + ([first] if first else [])
     body = "\n".join(lines).rstrip() + "\n"
-    title = re.split(r"\s*[:|–—-]\s+", product or "")[0].strip() if product else ""
+    title = _clean_title(re.split(r"\s*[:|–—-]\s+", product or "")[0].strip()) if product else ""
     title = title if title and len(title.split()) <= 6 else brand
     subject = f"Your paid UGC brief: {title}"
     return {"subject": subject[:120], "body": body}
