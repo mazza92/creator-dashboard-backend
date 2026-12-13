@@ -764,6 +764,28 @@ def compose_followup(first_name: str, brand_name: str, subject: str, wave: int =
 # Cron
 # ---------------------------------------------------------------------------
 
+def _quality_check(conn, item: Dict[str, Any]) -> Dict[str, Any]:
+    """services.send_quality.check with the creator's first name and the other brands they pitch (a template
+    left with another brand's name in it). Never blocks a send on its own error."""
+    from services.send_quality import check
+    try:
+        cur = _cursor(conn)
+        cur.execute("""SELECT DISTINCT brand_name FROM polly_autopilot_queue
+                       WHERE creator_id = %s AND brand_id <> %s AND brand_name IS NOT NULL
+                         AND created_at > NOW() - INTERVAL '120 days'""", (item["creator_id"], item["brand_id"]))
+        others = [r["brand_name"] for r in cur.fetchall()]
+        meta = item.get("pitch_meta") if isinstance(item.get("pitch_meta"), dict) else {}
+        return check({**item, "product": meta.get("product") or ""},
+                     creator_first=_creator_names(conn, item["creator_id"])["first"], other_brands=others)
+    except Exception as err:  # noqa: BLE001
+        print(f"[Polly autopilot] quality check skipped for item {item.get('id')}: {err}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return {"subject": item.get("subject"), "body": item.get("body"), "fixes": [], "holds": []}
+
+
 def _creator_names(conn, creator_id: int) -> Dict[str, str]:
     cur = _cursor(conn)
     cur.execute(
@@ -1193,6 +1215,7 @@ def run_autopilot(
         except Exception:
             pass
 
+    quality_noted: set = set()
     pitches = _due(conn, f"""
         SELECT DISTINCT ON (q.creator_id) q.*, a.followups
         FROM polly_autopilot_queue q {_ACTIVE_JOIN}
@@ -1229,6 +1252,23 @@ def run_autopilot(
         if check.get("changed") and check.get("email") and check["email"] != (item.get("to_email") or "").lower():
             _set(conn, item["id"], to_email=check["email"])
             item["to_email"] = check["email"]
+        # Content gate (services.send_quality): nothing broken reaches a brand. Mechanical fixes are applied;
+        # anything else holds the pitch and tells the creator what to change (once per run).
+        quality = _quality_check(conn, item)
+        if quality["holds"]:
+            _set(conn, item["id"], status="skipped", error=("quality:" + ",".join(quality["holds"]))[:300])
+            if cid not in quality_noted:
+                quality_noted.add(cid)
+                from services.send_quality import explain
+                note(conn, cid, f"I held your pitch to **{name}** instead of sending it: {explain(quality['holds'])}. "
+                                "Brands only see pitches that read right, so fix it in **Autopilot settings** "
+                                "(your template) and I'll carry on with the next brands.", [])
+            out.setdefault("held", 0)
+            out["held"] += 1
+            continue
+        if quality["fixes"]:
+            item["subject"], item["body"] = quality["subject"], quality["body"]
+            _set(conn, item["id"], subject=item["subject"])
         try:
             from services.kit_guard import with_kit
             from services.kit_view_tracking import track_kit_links
@@ -1384,7 +1424,7 @@ def run_autopilot(
 
 _SETTABLE = {"status", "sent_at", "gmail_id", "thread_id", "message_id", "error", "followup_status",
              "followup_due_at", "headsup_at", "followup_sent_at", "followups_sent", "to_email", "scheduled_for",
-             "body"}
+             "body", "subject"}
 
 RESEND_AFTER_BOUNCE = "resend_after_bounce"
 
