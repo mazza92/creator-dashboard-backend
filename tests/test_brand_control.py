@@ -108,3 +108,21 @@ class TestBrandSearch(unittest.TestCase):
         sql, params = cur.execute.call_args_list[0].args
         self.assertEqual(params, [])
         self.assertIn("WHERE TRUE", sql)
+
+
+class TestReviewQueue(unittest.TestCase):
+    def test_brands_the_admin_decided_leave_the_ready_queue(self):
+        from unittest.mock import MagicMock, patch
+        from services import brand_control as bc
+
+        sqls = []
+        cur = MagicMock()
+        cur.execute.side_effect = lambda sql, *a: sqls.append(sql)
+        cur.fetchall.return_value = []
+        conn = MagicMock()
+        with patch.object(bc, "_cur", return_value=cur), patch.object(bc, "_has", return_value=True), \
+                patch.object(bc, "_leads", return_value=[]):
+            bc.review(conn)
+        ready_sql = next(s for s in sqls if "atlas_publish_decisions" in s)
+        self.assertIn("brand_quality_checks", ready_sql)
+        self.assertIn("'rejected'", ready_sql)

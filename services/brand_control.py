@@ -256,10 +256,14 @@ def review(conn, limit: int = 40) -> Dict[str, Any]:
     cur = _cur(conn)
     out: Dict[str, Any] = {"ready": [], "leads": _leads(cur), "duplicates": [], "unsafe": []}
     if _has(cur, "atlas_publish_decisions"):
+        # A brand the admin already decided (Reject / Keep hidden) leaves the queue even when an older publishing
+        # decision still says "ready" (Dec 2026: rejected brands stayed under "Curated, ready to publish").
+        decided = ("AND NOT EXISTS (SELECT 1 FROM brand_quality_checks q WHERE q.brand_id = b.id "
+                   "AND q.override IN ('approved', 'rejected'))") if _has(cur, "brand_quality_checks") else ""
         cur.execute(f"""SELECT {_BRAND_COLS}, d.decided_at FROM atlas_publish_decisions d
                         JOIN pr_brands b ON b.id = d.brand_id
                         LEFT JOIN brand_eligibility e ON e.brand_id = b.id
-                        WHERE d.would_publish AND d.mode = 'shadow' AND b.status = 'draft'
+                        WHERE d.would_publish AND d.mode = 'shadow' AND b.status = 'draft' {decided}
                         ORDER BY d.decided_at DESC LIMIT %s""", (limit,))
         out["ready"] = [dict(r) for r in cur.fetchall()]
     if _has(cur, "brand_eligibility"):
