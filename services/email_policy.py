@@ -31,6 +31,8 @@ from typing import Any, Dict, Optional, Tuple
 TRANSACTIONAL = {
     "checkout_recovery", "checkout_recovery_proof", "checkout_recovery_2", "trial_started", "trial_first_sent", "trial_ending", "trial_gmail",
     "autopilot_paused", "autopilot_gmail", "hooks_ready",
+    # relay_offer (Dec 2026): a paying creator with no way to send gets the one-tap "Send without Gmail" once.
+    "relay_offer",
 }
 # waitlist_*: pending creators are mostly ones we won't approve; no marketing email until approved.
 # autopilot_headsup retired Nov 2026: one email per follow-up batch (33 in a month for one Pro member) repeated

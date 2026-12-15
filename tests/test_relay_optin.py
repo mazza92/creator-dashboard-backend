@@ -102,3 +102,26 @@ class TestOptinRoute(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RelayOfferCron(unittest.TestCase):
+    """Dec 15 2026: the one-tap offer goes out by itself, once, 24 hours after paying."""
+
+    def test_candidates_wait_a_day_after_paying(self):
+        cur = mock.MagicMock()
+        cur.fetchall.return_value = []
+        conn = mock.MagicMock()
+        conn.cursor.return_value = cur
+        ah.offer_candidates(conn)
+        sql = cur.execute.call_args[0][0]
+        self.assertIn("INTERVAL '24 hours'", sql)
+        self.assertIn("NOT EXISTS", sql)
+
+    def test_daily_alerts_run_it_and_policy_lets_it_through(self):
+        import inspect
+        from services import email_policy, polly_alerts
+        self.assertIn("email_relay_offers", inspect.getsource(polly_alerts))
+        self.assertIn("relay_offer", email_policy.TRANSACTIONAL)
+        with mock.patch.object(ah, "send_relay_offer", return_value=[{"creator_id": 1}]) as run:
+            self.assertEqual(ah.email_relay_offers(mock.MagicMock(), dry_run=True), [{"creator_id": 1}])
+        self.assertTrue(run.call_args.kwargs["dry_run"])
