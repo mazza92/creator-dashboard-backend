@@ -171,6 +171,9 @@ def get_brands():
         query += " ORDER BY created_at DESC NULLS LAST LIMIT %s OFFSET %s"
         params.extend([limit, offset])
 
+        # Dec 15 2026 (Disk IO): the full brand list sorted on disk (~4.5 MB of temp files per load). SET LOCAL
+        # lasts this transaction only.
+        cursor.execute("SET LOCAL work_mem = '16MB'")
         cursor.execute(query, params)
         brands = cursor.fetchall()
 

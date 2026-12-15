@@ -127,6 +127,8 @@ def _signal_rows(cur, category: Optional[str] = None) -> List[Dict[str, Any]]:
     if category:
         sql += " AND category = %(cat)s"
         params["cat"] = category.lower()
+    # Dec 15 2026 (Disk IO): sort in memory, not in temp files. SET LOCAL lasts this transaction only.
+    cur.execute("SET LOCAL work_mem = '16MB'")
     cur.execute(sql, params)
     cols = [d[0] for d in cur.description]
     return [r if isinstance(r, dict) else dict(zip(cols, r)) for r in cur.fetchall()]
