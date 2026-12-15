@@ -47,6 +47,22 @@ def cron_recompute():
     return _run_recompute(upgrade=True)
 
 
+@atlas_bp.route("/api/atlas/cron/shopify", methods=["GET", "POST"])
+def cron_shopify():
+    """Next slice of the Tranco top-1M: Shopify consumer brands to Atlas intake as drafts (services.atlas.shopify_source)."""
+    from routes.polly import json_safe
+    from services.admin_auth import cron_request_ok
+    from services.atlas.shopify_source import run
+
+    if not cron_request_ok():
+        return jsonify({"success": False, "error": "unauthorized"}), 401
+    conn = _conn()
+    try:
+        return jsonify({"success": True, **json_safe(run(conn))})
+    finally:
+        conn.close()
+
+
 @atlas_bp.route("/api/admin/atlas/recompute", methods=["POST"])
 @admin_required
 def admin_recompute():

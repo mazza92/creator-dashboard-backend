@@ -38,7 +38,10 @@ LIVE, SHADOW = "live", "shadow"
 RADAR = "tiktok_radar"
 # Dec 3 2026: TikTok Radar brands (seen gifting creators on TikTok) publish live once Atlas passes them, like Meta.
 # creator_request: brands creators asked Polly for (services.atlas.brand_requests), live like Meta and Radar.
-DEFAULT_MODES = {META: LIVE, RADAR: LIVE, "creator_request": LIVE, "curated": SHADOW, "awin": SHADOW}
+# shopify (Dec 2026, services.atlas.shopify_source): shadow first, so new Shopify brands land in the admin review queue
+# until the first batches look right; ATLAS_AUTOPUBLISH_LIVE=shopify switches it on without a deploy.
+DEFAULT_MODES = {META: LIVE, RADAR: LIVE, "creator_request": LIVE, "curated": SHADOW, "awin": SHADOW,
+                 "shopify": SHADOW}
 RADAR_CONTACTS_PER_RUN = 15  # website first (free), Hunter inside the "publish" budget
 # An unverified inbox only means Hunter hasn't checked it yet (Dec 2026: 92 Meta brands ran out of tries while
 # Hunter had no credits). Those runs don't count as a try.
