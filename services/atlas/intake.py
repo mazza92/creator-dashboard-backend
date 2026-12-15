@@ -24,7 +24,7 @@ from services.atlas import contacts as C
 from services.atlas.identity import find_existing, site_key
 
 SOURCES = ("meta_ads_library", "tiktok_radar", "curated", "awin", "csv", "admin", "apify", "hermes", "discovered",
-           "creator_request")
+           "creator_request", "shopify")
 MAX_BATCH = 100
 FILL_BLANKS = ("website", "description", "instagram_handle", "tiktok_handle", "hero_product", "logo_url",
                "category")
