@@ -1919,6 +1919,35 @@ def get_founder_dashboard():
         at_limit_last_month = int(cursor.fetchone()['count'] or 0)
         at_limit_change = at_limit_count - at_limit_last_month
 
+        # Dec 2026: the card compared this month so far with all of last month, so it always read as a drop.
+        # Rolling 30 days instead: free creators who hit the free-pitch limit (paywall 'credits_out' or a pitch
+        # with none left), how many got the follow-up email, and how many upgraded after.
+        at_limit_30d = {'hit': 0, 'prev_hit': 0, 'emailed': 0, 'upgraded': 0}
+        try:
+            cursor.execute("""
+                WITH limit_hits AS (
+                    SELECT creator_id, created_at FROM polly_usage_events
+                    WHERE event = 'paywall_shown' AND COALESCE(meta->>'moment', '') IN ('credits_out', 'pitch')
+                      AND created_at >= NOW() - INTERVAL '60 days'
+                ), recent AS (
+                    SELECT creator_id, MIN(created_at) AS first_hit FROM limit_hits
+                    WHERE created_at >= NOW() - INTERVAL '30 days' GROUP BY 1
+                )
+                SELECT (SELECT COUNT(*) FROM recent) AS hit,
+                       (SELECT COUNT(DISTINCT creator_id) FROM limit_hits
+                        WHERE created_at < NOW() - INTERVAL '30 days') AS prev_hit,
+                       COUNT(*) FILTER (WHERE EXISTS (
+                           SELECT 1 FROM polly_email_log l WHERE l.creator_id = h.creator_id AND l.ok
+                             AND l.kind = 'paywall_followup' AND l.sent_at >= h.first_hit)) AS emailed,
+                       COUNT(*) FILTER (WHERE c.subscription_started_at >= h.first_hit) AS upgraded
+                FROM recent h JOIN creators c ON c.id = h.creator_id
+            """)
+            row = cursor.fetchone() or {}
+            at_limit_30d = {k: int(row.get(k) or 0) for k in at_limit_30d}
+        except Exception as err:  # noqa: BLE001 -- the dashboard keeps loading without this card
+            conn.rollback()
+            print(f"[admin_reports] at-limit 30d skipped: {err}")
+
         # Near limit: 2 of 3 free credits used this month
         cursor.execute(f"""
             SELECT COUNT(*) as count
@@ -2278,6 +2307,7 @@ def get_founder_dashboard():
             'at_limit_count': at_limit_count,
             'at_limit_last_month': at_limit_last_month,
             'at_limit_change': at_limit_change,
+            'at_limit_30d': at_limit_30d,
             'near_limit_count': near_limit_count,
             'top_brands': top_brands,
             'brands_by_category': brands_by_category,
