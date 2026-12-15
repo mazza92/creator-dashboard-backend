@@ -75,6 +75,21 @@ def tracker():
         conn.close()
 
 
+@tracker_bp.route("/assistant", methods=["GET"])
+def assistant():
+    """My assistant page: the work Polly did this week, her four jobs and their state, what needs the creator,
+    and results as logged (services.assistant_summary)."""
+    creator_id, conn, _creator = _auth()
+    if not creator_id:
+        return _unauthorized()
+    try:
+        from routes.polly_autopilot import _is_pro
+        from services.assistant_summary import summary
+        return jsonify({"success": True, **summary(conn, creator_id, is_pro=_is_pro(creator_id, conn))})
+    finally:
+        conn.close()
+
+
 @tracker_bp.route("/goal/suggest", methods=["GET"])
 def goal_suggest():
     creator_id, conn, _creator = _auth()
