@@ -40,7 +40,9 @@ BRIEF_QUIET_OPEN = timedelta(hours=24)
 OTHER_ALERT_GAP = timedelta(hours=12)
 MONTH_REPORT_DAYS = (1, 2, 3)
 PAYWALL_FOLLOWUP_AFTER = timedelta(hours=2)
-PAYWALL_FOLLOWUP_WINDOW = timedelta(hours=48)
+# Dec 2026: 48h missed creators blocked by another email at the time (16 of 181 at-limit creators in 30 days got
+# no follow-up at all). Two weeks still catches them, and it is now the only "free pitches are out" email.
+PAYWALL_FOLLOWUP_WINDOW = timedelta(days=14)
 PAYWALL_FOLLOWUP_EVERY = timedelta(days=30)
 QUOTA_EMAIL_OVERLAP = timedelta(days=3)
 CHECKOUT_RECOVERY_OVERLAP = timedelta(days=7)
@@ -938,7 +940,8 @@ def paywall_followup_email(first_name: str, moment: str, brand_name: str = "",
 
 def email_paywall_followups(conn, limit: int = 25, dry_run: bool = False, send_fn: Optional[Callable] = None,
                             test_email: str = "") -> List[Dict[str, Any]]:
-    """Free creators who saw the paywall 2–48h ago and didn't buy. Once per 30 days."""
+    """Free creators who saw the paywall between 2h and 14 days ago and didn't buy. Once per 30 days. The only
+    "free pitches are out" email since Dec 2026 (the lifecycle max_quota_hit email is retired)."""
     ensure_alert_tables(conn)
     send = send_fn or _default_send
     cur = _cursor(conn)
@@ -963,12 +966,10 @@ def email_paywall_followups(conn, limit: int = 25, dry_run: bool = False, send_f
                               (l.kind = 'paywall_followup' AND l.sent_at > %(every)s)
                               OR (l.kind = 'checkout_recovery' AND l.sent_at > %(recovery)s)
                               OR l.sent_at > %(gap)s))
+          -- The old lifecycle "quota hit" email is retired: one recently sent still counts, so nobody gets both.
           AND NOT EXISTS (SELECT 1 FROM lifecycle_email_sends s
                           WHERE s.creator_id = e.creator_id AND (
-                              (s.template_slug = 'max_quota_hit' AND s.status = 'sent' AND s.sent_at > %(quota)s)
-                              OR (s.template_slug = 'max_quota_hit' AND e.meta->>'moment' = 'credits_out'
-                                  AND s.sent_at >= date_trunc('month', NOW()))
-                              OR (s.template_slug = 'max_quota_hit' AND s.status = 'holdout' AND s.sent_at > %(every)s)
+                              (s.template_slug = 'max_quota_hit' AND s.status = 'sent' AND s.sent_at > %(every)s)
                               OR (s.status = 'sent' AND s.sent_at > %(gap)s)))
         ORDER BY e.creator_id, e.created_at DESC
         LIMIT %(limit)s

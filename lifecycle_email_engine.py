@@ -1637,8 +1637,15 @@ def trigger_first_pr_box(creator_id: int, brand_id: int):
         conn.close()
 
 
+RETIRE_QUOTA_HIT_EMAIL = True
+
+
 def trigger_quota_hit(creator_id: int):
     """Trigger email when user hits 3/3 unlocks (unlocks_remaining becomes 0)."""
+    # Retired Dec 2026: two overlapping "free pitches are out" emails reached some creators twice and others never.
+    # Polly's paywall follow-up (services.polly_alerts.email_paywall_followups) is the single one now.
+    if RETIRE_QUOTA_HIT_EMAIL:
+        return False, "Retired: Polly's paywall follow-up covers it"
     if not is_feature_enabled('email_maximizer_pro_v2'):
         return False, "Feature disabled"
 

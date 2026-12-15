@@ -61,7 +61,7 @@ class TestPaywallFollowupEmail(unittest.TestCase):
         send.assert_called_once()
         self.assertEqual(log.call_args.args[1:4], (1, "paywall_followup", 9))
 
-    def test_query_respects_quota_email_and_holdout(self):
+    def test_query_respects_quota_email_and_covers_everyone(self):
         conn = MagicMock()
         cur = MagicMock()
         cur.fetchall.return_value = []
@@ -69,8 +69,10 @@ class TestPaywallFollowupEmail(unittest.TestCase):
                 patch.object(polly_alerts, "_cursor", return_value=cur):
             polly_alerts.email_paywall_followups(conn, dry_run=True)
         sql = cur.execute.call_args.args[0]
-        self.assertIn("'holdout'", sql)
-        self.assertIn("'credits_out'", sql)
+        # Dec 2026: the single "free pitches are out" email; the old lifecycle one (and its holdout) is retired,
+        # but one recently sent still blocks a second.
+        self.assertNotIn("'holdout'", sql)
+        self.assertIn("max_quota_hit", sql)
         self.assertIn("checkout_completed", sql)
         self.assertIn("paywall_followup", sql)
 
@@ -476,3 +478,15 @@ class TestQuotaEmailMoments(unittest.TestCase):
         trig.assert_called_once_with(42)
         with patch('lifecycle_email_engine.trigger_quota_hit', side_effect=RuntimeError('db down')):
             rp._quota_email(42, 'paywall')  # swallowed
+
+
+class TestQuotaHitRetired(unittest.TestCase):
+    def test_lifecycle_quota_email_is_retired(self):
+        import lifecycle_email_engine as le
+        ok, why = le.trigger_quota_hit(1)
+        self.assertFalse(ok)
+        self.assertIn("Retired", why)
+
+    def test_followup_window_is_two_weeks(self):
+        from datetime import timedelta
+        self.assertEqual(polly_alerts.PAYWALL_FOLLOWUP_WINDOW, timedelta(days=14))
