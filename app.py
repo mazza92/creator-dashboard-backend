@@ -195,6 +195,8 @@ def init_redis():
 try:
     app.config['SESSION_REDIS'] = init_redis()
     Session(app)
+    from services.session_guard import guard_empty_sessions
+    guard_empty_sessions(app)
     jwt = JWTManager(app)
     app.logger.info("🟢 Session initialized with Redis and JWT")
 except Exception as e:
