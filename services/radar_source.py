@@ -30,6 +30,65 @@ def _headers() -> Dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+# Dec 15 2026: one daily ceiling for every Apify run, whatever starts it (sweep, brand scans, video downloads,
+# cover refreshes, UGC program). Each start is logged in apify_spend with its estimated cost; once today's total
+# would pass APIFY_DAILY_USD the start is refused with SourceUnavailable, which every caller already handles.
+DAILY_USD_DEFAULT = 3.0
+MEDIA_EXTRA_USD = 0.002  # video + cover download on top of the per-result price (estimate)
+_LEDGER_DDL = """CREATE TABLE IF NOT EXISTS apify_spend (
+    id BIGSERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT NOW(), caller TEXT NOT NULL,
+    items INT NOT NULL DEFAULT 0, est_usd NUMERIC(10,4) NOT NULL DEFAULT 0, run_id TEXT)"""
+
+
+def daily_budget_usd() -> float:
+    try:
+        return float(os.getenv("APIFY_DAILY_USD") or DAILY_USD_DEFAULT)
+    except ValueError:
+        return DAILY_USD_DEFAULT
+
+
+def _ledger():
+    """A short-lived autocommit connection for the spend ledger, or None (no DATABASE_URL, DB down)."""
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        return None
+    try:
+        import psycopg2
+        conn = psycopg2.connect(url, connect_timeout=5)
+        conn.autocommit = True
+        conn.cursor().execute(_LEDGER_DDL)
+        return conn
+    except Exception as err:
+        print(f"[apify] spend ledger unavailable: {type(err).__name__}: {err}")
+        return None
+
+
+def spent_today(conn) -> float:
+    cur = conn.cursor()
+    cur.execute("""SELECT COALESCE(SUM(est_usd), 0) FROM apify_spend
+                   WHERE at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'""")
+    return float(cur.fetchone()[0] or 0)
+
+
+def _start(body: Dict[str, Any], caller: str, items: int, est: float) -> str:
+    """Start one actor run inside the daily budget and log it. Returns the Apify run id."""
+    ledger = _ledger()
+    try:
+        if ledger is not None and spent_today(ledger) + est > daily_budget_usd():
+            raise SourceUnavailable(f"apify daily budget reached (${daily_budget_usd():.2f})")
+        resp = requests.post(f"{_API}/acts/{ACTOR}/runs", headers=_headers(), json=body, timeout=30)
+        if resp.status_code >= 300:
+            raise SourceUnavailable(f"apify start failed: HTTP {resp.status_code}")
+        run_id = str(resp.json()["data"]["id"])
+        if ledger is not None:
+            ledger.cursor().execute("INSERT INTO apify_spend (caller, items, est_usd, run_id) VALUES (%s, %s, %s, %s)",
+                                    (caller, int(items), round(est, 4), run_id))
+        return run_id
+    finally:
+        if ledger is not None:
+            ledger.close()
+
+
 def estimate_cost(videos: int) -> float:
     return round(EST_START_USD + EST_RESULT_USD * max(0, videos), 4)
 
@@ -52,11 +111,8 @@ def run_input(hashtags: List[str], queries: List[str], per_query: int) -> Dict[s
 
 def start_run(hashtags: List[str], queries: List[str], per_query: int) -> str:
     """Kick off one actor run for every stale hashtag + query. Returns the Apify run id."""
-    resp = requests.post(f"{_API}/acts/{ACTOR}/runs", headers=_headers(),
-                         json=run_input(hashtags, queries, per_query), timeout=30)
-    if resp.status_code >= 300:
-        raise SourceUnavailable(f"apify start failed: HTTP {resp.status_code}")
-    return str(resp.json()["data"]["id"])
+    items = (len(hashtags) + len(queries)) * int(per_query)
+    return _start(run_input(hashtags, queries, per_query), "search", items, estimate_cost(items))
 
 
 def start_posts_run(post_urls: List[str]) -> str:
@@ -64,10 +120,7 @@ def start_posts_run(post_urls: List[str]) -> str:
     body = {**run_input([], [], 1), "postURLs": list(post_urls)}
     body.pop("searchQueries", None)
     body.pop("hashtags", None)
-    resp = requests.post(f"{_API}/acts/{ACTOR}/runs", headers=_headers(), json=body, timeout=30)
-    if resp.status_code >= 300:
-        raise SourceUnavailable(f"apify start failed: HTTP {resp.status_code}")
-    return str(resp.json()["data"]["id"])
+    return _start(body, "posts", len(post_urls), estimate_cost(len(post_urls)))
 
 
 def start_media_run(post_urls: List[str]) -> str:
@@ -77,10 +130,8 @@ def start_media_run(post_urls: List[str]) -> str:
             "shouldDownloadCovers": True}
     body.pop("searchQueries", None)
     body.pop("hashtags", None)
-    resp = requests.post(f"{_API}/acts/{ACTOR}/runs", headers=_headers(), json=body, timeout=30)
-    if resp.status_code >= 300:
-        raise SourceUnavailable(f"apify start failed: HTTP {resp.status_code}")
-    return str(resp.json()["data"]["id"])
+    n = len(post_urls)
+    return _start(body, "media", n, estimate_cost(n) + MEDIA_EXTRA_USD * n)
 
 
 def download(url: str, timeout: int = 60) -> Optional[bytes]:
