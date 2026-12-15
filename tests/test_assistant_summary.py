@@ -44,6 +44,14 @@ class AssistantSummary(unittest.TestCase):
         self.assertEqual(out["attention"][0]["id"], "gmail")
         self.assertTrue(_run(gmail=False, via="newcollab")["running"])  # sending via Newcollab is fine
 
+    def test_no_gmail_offers_send_without_gmail_when_the_relay_is_on(self):
+        with patch("services.pitch_relay.relay_available", return_value=True):
+            item = _run(gmail=False)["attention"][0]
+        self.assertEqual(item["alt"], {"id": "relay", "action": "Send without Gmail"})
+        self.assertIn("via Newcollab", item["text"])
+        with patch("services.pitch_relay.relay_available", return_value=False):
+            self.assertNotIn("alt", _run(gmail=False)["attention"][0])
+
     def test_paused_past_due_and_held_pitches_are_to_dos(self):
         ids = [x["id"] for x in _run(enabled=False, status="past_due",
                                      queue={"held": 3, "held_reason": "quality:greets_creator:Diksha"})["attention"]]

@@ -187,8 +187,15 @@ def summary(conn, creator_id: int, *, is_pro: bool, now: Optional[datetime] = No
         attention.append({"id": "billing", "text": "Your last payment didn't go through, so Polly has paused.",
                           "action": "Update my card", "href": "/creator/dashboard/settings"})
     if is_pro and not can_send:
-        attention.append({"id": "gmail", "text": "Connect your Gmail so Polly can send your pitches.",
-                          "action": "Connect Gmail", "href": "/creator/dashboard/matches?polly=1&autopilot=connect"})
+        item = {"id": "gmail", "text": "Connect your Gmail so Polly can send your pitches.",
+                "action": "Connect Gmail", "href": "/creator/dashboard/matches?polly=1&autopilot=connect"}
+        # Dec 2026: no Gmail (or won't connect it)? Polly sends as "you via Newcollab", replies go to their inbox.
+        from services.pitch_relay import relay_available
+        if _safe(conn, relay_available, False):
+            item["text"] = ("Connect your Gmail so Polly can send your pitches, or let her send them as you via "
+                            "Newcollab. Brands reply straight to your inbox.")
+            item["alt"] = {"id": "relay", "action": "Send without Gmail"}
+        attention.append(item)
     if is_pro and not enabled:
         attention.append({"id": "paused", "text": "You paused Polly. Nothing is going out.",
                           "action": "Resume", "href": "/creator/dashboard/matches?polly=1&autopilot=open"})

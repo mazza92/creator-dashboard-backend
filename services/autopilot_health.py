@@ -25,7 +25,7 @@ PAUSED_MAX = len(PAUSED_GAPS)
 # Emails follow the gaps above; the chat warning shows at most once a week.
 CHAT_NOTE_GAP = timedelta(days=7)
 OTHER_KINDS = ["trial_gmail", "trial_ending", "kit_view", "nudge", "polly_brief", "monday_board",
-               "renewal_note", "autopilot_week", "paywall_followup"]
+               "renewal_note", "autopilot_week", "paywall_followup", "relay_offer"]
 
 
 def _now() -> datetime:
@@ -377,9 +377,18 @@ def offer_candidates(conn) -> List[Dict[str, Any]]:
         WHERE (c.unlocks_tier = 'pro' OR LOWER(COALESCE(c.subscription_tier, '')) = 'pro')
           AND LOWER(COALESCE(c.subscription_status, '')) IN ('active', 'trialing')
           AND g.creator_id IS NULL AND COALESCE(a.send_via, 'gmail') <> 'newcollab'
+          AND COALESCE(c.subscription_started_at, NOW() - INTERVAL '30 days') < NOW() - INTERVAL '24 hours'
           AND NOT EXISTS (SELECT 1 FROM polly_email_log l WHERE l.creator_id = c.id AND l.kind = %s AND l.ok)
         ORDER BY c.id""", (OFFER_KIND,))
     return [dict(r) for r in cur.fetchall()]
+
+
+def email_relay_offers(conn, dry_run: bool = False, send_fn: Optional[Callable] = None, test_email: str = "",
+                       limit: int = 20) -> List[Dict[str, Any]]:
+    """Cron (Dec 15 2026): a paying creator still without Gmail 24 hours after paying gets the one-tap "Send
+    without Gmail" offer, once. Churn feedback: creators who paid and never got going left; 14 paying creators had
+    no way to send and the offer had only ever been an admin one-off, never sent."""
+    return send_relay_offer(conn, dry_run=dry_run, test_email=test_email, send_fn=send_fn, limit=limit)
 
 
 def send_relay_offer(conn, dry_run: bool = True, test_email: str = "", send_fn: Optional[Callable] = None,
