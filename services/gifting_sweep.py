@@ -20,7 +20,9 @@ from psycopg2.extras import RealDictCursor
 from services import gifting_radar as radar
 from services.radar_extract import NICHE_WORDS, display_name
 
-SWEPT_WITHIN_HOURS = 22
+# Dec 15 2026 (Apify cost): each niche is re-swept weekly, not daily. Its gifting signal lasts 60 days
+# (gifting_confirmed.TIKTOK_WINDOW_DAYS), so a weekly look keeps the badges without paying for daily scans.
+SWEPT_WITHIN_HOURS = 24 * 7
 MIN_CREATORS_FOR_DRAFT = 2
 DRAFT_WINDOW_DAYS = 60
 SERVED_FROM = "sweep"
@@ -28,9 +30,9 @@ SERVED_FROM = "sweep"
 
 def daily_budget_usd() -> float:
     try:
-        return float(os.getenv("GIFTING_SWEEP_DAILY_USD") or "15")
+        return float(os.getenv("GIFTING_SWEEP_DAILY_USD") or "1.5")
     except ValueError:
-        return 15.0
+        return 1.5
 
 
 def sweep_spend_today(conn) -> float:
