@@ -219,6 +219,8 @@ def load_thread(conn, creator_id: int) -> Dict[str, Any]:
     return cleaned
 
 
+# Dec 15 2026 (Disk IO): a save that changes nothing no longer rewrites the row. The whole chat history is one
+# JSON value, so every no-op save used to write it out again (polly_threads was ~3 GB of the database's writes).
 def save_thread(
     conn,
     creator_id: int,
@@ -238,6 +240,8 @@ def save_thread(
                 messages = EXCLUDED.messages,
                 suggested_brands = EXCLUDED.suggested_brands,
                 updated_at = NOW()
+            WHERE polly_threads.messages IS DISTINCT FROM EXCLUDED.messages
+               OR polly_threads.suggested_brands IS DISTINCT FROM EXCLUDED.suggested_brands
             """,
             (creator_id, _Json(payload["messages"]), _Json(payload["suggested_brands"])),
         )
@@ -251,6 +255,9 @@ def save_thread(
                 suggested_brands = EXCLUDED.suggested_brands,
                 notes = EXCLUDED.notes,
                 updated_at = NOW()
+            WHERE polly_threads.messages IS DISTINCT FROM EXCLUDED.messages
+               OR polly_threads.suggested_brands IS DISTINCT FROM EXCLUDED.suggested_brands
+               OR polly_threads.notes IS DISTINCT FROM EXCLUDED.notes
             """,
             (
                 creator_id,
