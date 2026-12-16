@@ -59,8 +59,20 @@ _SLOT_ALIASES = {"brand_name": "brand", "product_name": "product", "name": "firs
                  "creator": "first_name", "location": "city", "kit": "kit_url"}
 
 
+# A greeting line ("Hi {{first_name}},") addresses the brand. Dec 2026: creator 2844's template opened
+# "Hi {{first_name}}," and every pitch said "Hi Diksha," (her own name), so the send check held them all.
+_GREETING_SLOT_RE = re.compile(
+    r"^(\s*(?:hi|hello|hey|dear|hiya|bonjour|hola)\b[ \t]*)\{\{\s*(?:first_name|name)\s*\}\}", re.I | re.M)
+
+
 def fill_template(template: str, slots: Dict[str, Any]) -> str:
-    """Creator's own template, verbatim, with {{brand}} / {{product}} / ... filled."""
+    """Creator's own template, verbatim, with {{brand}} / {{product}} / ... filled. {{first_name}} is the
+    creator's name, except right after a greeting, where it's the person they write to: the brand contact's
+    first name when we have it, else "<Brand> team"."""
+    brand = str(slots.get("brand") or "").strip()
+    contact = str(slots.get("contact_first_name") or "").strip() or (f"{brand} team" if brand else "there")
+    template = _GREETING_SLOT_RE.sub(lambda m: m.group(1) + contact, template or "")
+
     def sub(m: "re.Match[str]") -> str:
         key = m.group(1).lower()
         key = _SLOT_ALIASES.get(key, key)
