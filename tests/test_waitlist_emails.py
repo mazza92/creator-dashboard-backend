@@ -59,7 +59,7 @@ class TestWaitlistEmails(unittest.TestCase):
         html, _ = render_email_template('a@example.com', 'approved_email.html', ctx)
         self.assertIn('Your next steps', html)
         self.assertIn('Start my free week', html)
-        self.assertIn('Let your assistant do it all', html)
+        self.assertIn('Or skip the busywork', html)
         self.assertIn('brand_id=7', html)  # the brand tile itself links to its pitch
         self.assertNotIn('Polly', html)
         pro = waitlist_email_context('approved', 'Ana', as_pro=True)

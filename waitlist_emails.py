@@ -195,37 +195,31 @@ def waitlist_email_context(kind, name, reason=None, as_pro=False, picks=None, ex
         portfolio_url = f'{WAITLIST_APP_URL}/creator/dashboard/my-kit?{utm}'
         tracker_url = f'{WAITLIST_APP_URL}/creator/dashboard/tracker?{utm}'
         matches_url = f'{WAITLIST_APP_URL}/creator/dashboard/matches?{utm}'
-        step_matches = {'title': 'Go through your matches', 'body': 'A curated list of brands actively working with '
-                        'creators: gifting them products or running UGC ads. Save the ones you\'d love to work with.',
-                        'url': matches_url, 'link': 'See my matches', 'primary': True}
-        step_portfolio = {'title': 'Polish your portfolio', 'body': 'It\'s the first thing brands look at when they '
-                          'get your pitch, and it shows you which brands viewed it.',
-                          'url': portfolio_url, 'link': 'Open my portfolio'}
+        step_matches = {'title': 'Go through your matches', 'body': 'Brands that gift creators or run UGC ads. Save your favorites.',
+                 'url': matches_url, 'link': 'See my matches', 'primary': True}
+        step_portfolio = {'title': 'Polish your portfolio', 'body': 'Brands see it first, and you\'ll know who viewed it.',
+                 'url': portfolio_url, 'link': 'Open my portfolio'}
         if as_pro:
             steps = [
                 step_matches,
                 step_portfolio,
-                {'title': 'Connect your Gmail', 'body': 'Your assistant sends from your own inbox, so brands reply '
-                 'straight to you. You can disconnect anytime.', 'url': tracker_url, 'link': 'Connect Gmail'},
+                {'title': 'Connect your Gmail', 'body': 'Pitches go out from your inbox, so replies come to you.',
+                 'url': tracker_url, 'link': 'Connect Gmail'},
             ]
             autopilot = {'eyebrow': 'Then let it run', 'title': 'Turn on Autopilot',
-                         'body': 'Your assistant goes through the full process: finds brands, checks contacts, writes '
-                                 'and sends your pitches, and follows up. You focus on posting and keep an eye on '
-                                 'your inbox.',
+                         'body': 'Your assistant finds brands, pitches them and follows up daily. You just post.',
                          'url': tracker_url, 'cta': 'Turn on Autopilot \u2192'}
         else:
             steps = [
                 step_matches,
                 step_portfolio,
-                {'title': 'Send your pitches', 'body': 'Every brand comes with a ready-to-use email template. Add a '
-                 'personal touch for an extra chance they say yes.', 'url': first_url, 'link': 'Send my first pitch'},
-                {'title': 'Repeat', 'body': 'New brands land in your matches every day. Keep saving the ones you love '
-                 'and pitching them: steady outreach is how collabs add up.', 'url': matches_url, 'link': 'Back to my matches'},
+                {'title': 'Send your pitches', 'body': 'Ready-made templates. A personal touch boosts your chances.',
+                 'url': first_url, 'link': 'Send my first pitch'},
+                {'title': 'Repeat', 'body': 'New brands land in your matches every day.',
+                 'url': matches_url, 'link': 'Back to my matches'},
             ]
-            autopilot = {'eyebrow': 'Or skip the busywork', 'title': 'Let your assistant do it all',
-                         'body': 'It goes through the full process for you: finds brands, checks contacts, writes and '
-                                 'sends your pitches, and follows up. You focus on posting and keep an eye on your '
-                                 'inbox. Try it free for 7 days.',
+            autopilot = {'eyebrow': 'Or skip the busywork', 'title': 'Turn on Autopilot',
+                         'body': 'Your assistant finds brands, pitches them and follows up. You just post. Free for 7 days.',
                          'url': f'{WAITLIST_APP_URL}/creator/dashboard/matches?upgrade=pro&ref=approved_email&{utm}',
                          'cta': 'Start my free week \u2192'}
         return {
@@ -238,11 +232,9 @@ def waitlist_email_context(kind, name, reason=None, as_pro=False, picks=None, ex
             'first_name': safe_name,
             'as_pro': bool(as_pro),
             'badge': 'Pro unlocked' if as_pro else 'Profile approved',
-            'intro': ('Your matches are ready: brands actively working with creators like you. '
-                      'Here\'s a quick, no-fluff recap of how to land your first collab.'),
+            'intro': 'Your brand matches are ready. Here\'s how to land your first collab.',
             'picks': picks,
-            'picks_note': f'A few of your matches, picked for your {niche} content.' if niche
-                          else 'A few of your matches, picked for your content.',
+            'picks_note': f'Picked for your {niche} content.' if niche else 'Picked for your content.',
             'steps': steps,
             'autopilot': autopilot,
             'fine_print': (f'Up to {PRO_DAILY_PITCHES} pitches a day with Pro' if as_pro
