@@ -60,16 +60,15 @@ class TestSendTemplateEmail(unittest.TestCase):
 
 
 class TestWaitlistEmails(unittest.TestCase):
-    def test_approved_copy_is_polly_first(self):
+    def test_approved_copy_leads_to_matches(self):
         ctx = waitlist_emails.waitlist_email_context('approved', 'Ema')
-        self.assertIn('first brands', ctx['subject'])
-        self.assertNotIn('chip=', ctx['action_url'])  # no pick: plain Polly, the first-run welcome runs
+        self.assertIn('brand matches', ctx['subject'])
+        self.assertIn('/creator/dashboard/matches?', ctx['action_url'])
         self.assertNotIn('browse', ctx['message'])
         picks = {'brands': [{'brand_id': 7, 'brand_name': 'Dew'}]}
-        linked = waitlist_emails.waitlist_email_context('approved', 'Ema', picks=picks)['action_url']
-        # Only pitch_brand: during first run the frontend keeps the welcome and leads its deck with this brand
-        # (PollyFirstRun.test.js); any other chip is dropped there too.
-        self.assertIn('chip=pitch_brand&brand_id=7', linked)
+        steps = waitlist_emails.waitlist_email_context('approved', 'Ema', picks=picks)['steps']
+        # "Send your pitches" opens that brand's ready-made pitch
+        self.assertIn('chip=pitch_brand&brand_id=7', steps[2]['url'])
 
     def test_status_emails_reach_waitlisted_creators_with_tags(self):
         with patch('email_cron_routes.send_template_email', return_value=(True, None)) as send:

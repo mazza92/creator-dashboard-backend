@@ -1,6 +1,6 @@
 """Transactional waitlist emails — joined, approved, rejected.
 
-Approved has its own template (approved_email.html): the brands Polly lined up and one button into Polly.
+Approved has its own template (approved_email.html): the first brands, three clear next steps, and Autopilot.
 
 Uses the same welcome_email.html shell as resume-onboarding so branding stays consistent.
 Lifecycle product emails stay off until the creator is approved; these status emails
@@ -188,25 +188,62 @@ def waitlist_email_context(kind, name, reason=None, as_pro=False, picks=None, ex
     if kind == 'approved':
         picks = (picks or {}).get('brands') or []
         niche = escape((extra or {}).get('niche') or '')
+        first_url = approved_pick_url(picks[0] if picks else None)
+        for b in picks:
+            b['url'] = approved_pick_url(b)
+        utm = 'utm_source=email&utm_medium=transactional&utm_campaign=approved'
+        portfolio_url = f'{WAITLIST_APP_URL}/creator/dashboard/my-kit?{utm}'
+        tracker_url = f'{WAITLIST_APP_URL}/creator/dashboard/tracker?{utm}'
+        matches_url = f'{WAITLIST_APP_URL}/creator/dashboard/matches?{utm}'
+        step_matches = {'title': 'Go through your matches', 'body': 'Brands that gift creators or run UGC ads. Save your favorites.',
+                 'url': matches_url, 'link': 'See my matches', 'primary': True}
+        step_portfolio = {'title': 'Polish your portfolio', 'body': 'Brands see it first, and you\'ll know who viewed it.',
+                 'url': portfolio_url, 'link': 'Open my portfolio'}
+        if as_pro:
+            steps = [
+                step_matches,
+                step_portfolio,
+                {'title': 'Connect your Gmail', 'body': 'Pitches go out from your inbox, so replies come to you.',
+                 'url': tracker_url, 'link': 'Connect Gmail'},
+            ]
+            autopilot = {'eyebrow': 'Then let it run', 'title': 'Turn on Autopilot',
+                         'body': 'Your assistant finds brands, pitches them and follows up daily. You just post.',
+                         'url': tracker_url, 'cta': 'Turn on Autopilot \u2192'}
+        else:
+            steps = [
+                step_matches,
+                step_portfolio,
+                {'title': 'Send your pitches', 'body': 'Ready-made templates. A personal touch boosts your chances.',
+                 'url': first_url, 'link': 'Send my first pitch'},
+                {'title': 'Repeat', 'body': 'New brands land in your matches every day.',
+                 'url': matches_url, 'link': 'Back to my matches'},
+            ]
+            autopilot = {'eyebrow': 'Or skip the busywork', 'title': 'Turn on Autopilot',
+                         'body': 'Your assistant finds brands, pitches them and follows up. You just post. Free for 7 days.',
+                         'url': f'{WAITLIST_APP_URL}/creator/dashboard/matches?upgrade=pro&ref=approved_email&{utm}',
+                         'cta': 'Start my free week \u2192'}
         return {
             'template': 'approved_email.html',
-            'subject': "You're in \U0001F389 Your first brands are waiting",
-            'preheader': (f'Polly already picked brands for your {niche} content. Send your first pitch today.'
-                          if niche else 'Polly already picked your first brands. Send your first pitch today.'),
-            'action_url': approved_pick_url(picks[0] if picks else None),
-            'action_text': 'Send my first pitch \u2192',
+            'subject': "You're in \U0001F389 Your brand matches are ready",
+            'preheader': (f'Brands working with {niche} creators, picked for you. Here\'s how to land your first collab.'
+                          if niche else 'Brands working with creators like you, picked for you. Here\'s what to do next.'),
+            'action_url': matches_url,
+            'action_text': 'See my matches \u2192',
             'first_name': safe_name,
             'as_pro': bool(as_pro),
             'badge': 'Pro unlocked' if as_pro else 'Profile approved',
+            'intro': 'Your brand matches are ready. Here\'s how to land your first collab.',
             'picks': picks,
-            'picks_note': f'Matched to your {niche} content.' if niche else 'Matched to your content.',
-            'fine_print': (f'Takes about 2 minutes \u00b7 Up to {PRO_DAILY_PITCHES} pitches a day with Pro' if as_pro
-                           else f'Takes about 2 minutes \u00b7 {FREE_PITCHES} free pitches every month'),
+            'picks_note': f'Picked for your {niche} content.' if niche else 'Picked for your content.',
+            'steps': steps,
+            'autopilot': autopilot,
+            'fine_print': (f'Up to {PRO_DAILY_PITCHES} pitches a day with Pro' if as_pro
+                           else f'{FREE_PITCHES} free pitches every month'),
             # Plain-text fallback for any client or test that reads `message`.
             'message': (
                 f'<p>Hi {safe_name},</p>'
                 f"<p>{'Pro unlocked instant access. ' if as_pro else ''}Your creator profile is approved. "
-                f"Brands pay creators like you for UGC. Let's land your first one.</p>"
+                f"Your first brands are ready. Send your first pitch today.</p>"
             ),
         }
     if kind == 'rejected':

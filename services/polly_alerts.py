@@ -1162,8 +1162,8 @@ def run_alerts(conn, dry_run: bool = False, limit: int = 40, test_email: str = "
         from services.free_week_offer import email_free_week_offers
         from services.followup_ready import email_followups_ready
         from services.ugc_roundup import email_ugc_roundups
-        from services.moment_emails import (email_first_pitch, email_niche_gifting, email_reply_wins,
-                                            email_saved_brands)
+        from services.moment_emails import email_niche_gifting, email_reply_wins, email_saved_brands
+        from services.new_matches_emails import email_monthly_matches, email_new_matches
 
         # Order = priority under the one-email-a-day rule (services.email_policy): transactional first, then
         # news (a brand that matches them), then their own work and progress, then the offers. pro_week retired;
@@ -1171,7 +1171,7 @@ def run_alerts(conn, dry_run: bool = False, limit: int = 40, test_email: str = "
         for job in (email_trial_journey, email_relay_offers, email_autopilot_blocked, email_proof_recovery, email_second_recovery,
                     email_founder_wins, email_founder_delivery,
                     email_reply_wins, email_followups_ready, email_new_brand_pushes,
-                    email_first_pitch, email_unsent_briefs, email_saved_brands, email_month_reports, email_monday_boards, email_weekly_digests,
+                    email_new_matches, email_unsent_briefs, email_saved_brands, email_monthly_matches, email_monday_boards, email_weekly_digests,
                     email_niche_gifting, email_ugc_roundups,
                     email_paywall_followups, email_free_week_offers):
             try:

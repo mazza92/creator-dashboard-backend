@@ -39,7 +39,10 @@ TRANSACTIONAL = {
 # the daily Polly line; the week's follow-ups now sit in the Monday report with one-tap "replied" buttons.
 # renewal_note retired Dec 2026: "your Pro renews on X" 1-6 days before the charge, with "did any brand reply?",
 # preceded a cancel for 27 of 48 recipients in 90 days. Pro value stays in the Monday report; Stripe sends receipts.
-RETIRED = {"trial_ending", "renewal_note", "pro_week", "nudge", "autopilot_drafts", "autopilot_week", "autopilot_headsup", "waitlist_1", "waitlist_2",
+# polly_intro, first_pitch, month_report retired Dec 2026 for services.new_matches_emails (timed from approval,
+# no assistant name, "New brand matches for you"; the monthly one goes to every approved free creator, not only
+# the ones active last month).
+RETIRED = {"polly_intro", "first_pitch", "month_report", "trial_ending", "renewal_note", "pro_week", "nudge", "autopilot_drafts", "autopilot_week", "autopilot_headsup", "waitlist_1", "waitlist_2",
            "waitlist_3"}
 # followup_ready: day 4 of a hand-sent pitch (free); timely, so it skips the one-a-day cap like other events.
 EVENT = {"kit_view", "new_brand_push", "reply_win", "followup_ready"}
@@ -53,7 +56,7 @@ FOLDED_INTO_BRIEF = {"ugc_roundup", "polly_brief"}
 WEEKLY_REPORT = {"monday_board", "weekly_digest", "monday_checkin"}
 # max_quota_hit (lifecycle) and paywall_followup (Polly) fire at the same moment: one offer covers both.
 OFFER = {"paywall_followup", "free_week", "max_quota_hit"}
-FREE_ONLY = OFFER | {"polly_brief", "polly_intro", "month_report", "monday_checkin", "weekly_digest",
+FREE_ONLY = OFFER | {"new_matches", "new_matches_month", "polly_brief", "polly_intro", "month_report", "monday_checkin", "weekly_digest",
                      "saved_brands", "first_pitch", "followup_ready", "waitlist_1", "waitlist_2", "waitlist_3"}  # Pro: Autopilot pitches saved brands itself
 PRO_ONLY = {"autopilot_headsup", "ugc_roundup", "monday_board"}
 MIN_GAP = {

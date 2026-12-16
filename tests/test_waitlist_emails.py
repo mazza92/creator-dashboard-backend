@@ -12,7 +12,8 @@ class TestWaitlistEmails(unittest.TestCase):
 
     def test_approved_without_picks_points_at_for_you(self):
         ctx = waitlist_email_context('approved', 'Test')
-        self.assertTrue(ctx['action_url'].endswith('/creator/dashboard/for-you'))
+        self.assertIn('/creator/dashboard/matches?', ctx['action_url'])
+        self.assertTrue(ctx['steps'][2]['url'].endswith('/creator/dashboard/for-you'))
         self.assertEqual(ctx['template'], 'approved_email.html')
         self.assertEqual(ctx['picks'], [])
         self.assertIn('3 free pitches', ctx['fine_print'])
@@ -22,7 +23,7 @@ class TestWaitlistEmails(unittest.TestCase):
                              'color': '#1f2937'}], 'niche': 'skincare'}
         ctx = waitlist_email_context('approved', 'Ana', picks=picks, extra=picks)
         # pitch_brand + brand_id: the frontend shows the first-run welcome with this brand leading it
-        self.assertIn('/creator/dashboard/for-you?chip=pitch_brand&brand_id=42&brand_name=Glow+%26+Co', ctx['action_url'])
+        self.assertIn('/creator/dashboard/for-you?chip=pitch_brand&brand_id=42&brand_name=Glow+%26+Co', ctx['steps'][2]['url'])
         self.assertIn('skincare', ctx['picks_note'])
         self.assertIn('skincare', ctx['preheader'])
 
@@ -43,9 +44,28 @@ class TestWaitlistEmails(unittest.TestCase):
         self.assertIn("You're in, &lt;b&gt;Ana&lt;/b&gt;!", html)
         self.assertIn('src="https://x.test/a.png" alt="" width="90" height="30"', html)
         self.assertIn('>BE<', html)
-        self.assertIn('Send my first pitch', html)
+        self.assertIn('See my matches', html)
         bare, _ = render_email_template('a@example.com', 'approved_email.html', waitlist_email_context('approved', 'Ana'))
         self.assertNotIn("first picks", bare)
+
+    def test_approved_next_steps_and_autopilot(self):
+        from email_cron_routes import render_email_template
+        picks = {'brands': [{'brand_id': 7, 'brand_name': 'Glow', 'logo': None, 'initials': 'GL', 'color': '#1f2937'}]}
+        ctx = waitlist_email_context('approved', 'Ana', picks=picks, extra=picks)
+        self.assertEqual([st['title'] for st in ctx['steps']],
+                         ['Go through your matches', 'Polish your portfolio', 'Send your pitches', 'Repeat'])
+        self.assertIn('/creator/dashboard/my-kit', ctx['steps'][1]['url'])
+        self.assertIn('upgrade=pro', ctx['autopilot']['url'])
+        html, _ = render_email_template('a@example.com', 'approved_email.html', ctx)
+        self.assertIn('Your next steps', html)
+        self.assertIn('Start my free week', html)
+        self.assertIn('Or skip the busywork', html)
+        self.assertIn('brand_id=7', html)  # the brand tile itself links to its pitch
+        self.assertNotIn('Polly', html)
+        pro = waitlist_email_context('approved', 'Ana', as_pro=True)
+        self.assertEqual([st['title'] for st in pro['steps']],
+                         ['Go through your matches', 'Polish your portfolio', 'Connect your Gmail'])
+        self.assertIn('/creator/dashboard/tracker', pro['autopilot']['url'])
 
     def test_rejection_escapes_html(self):
         ctx = waitlist_email_context('rejected', 'x', reason='<script>alert(1)</script>')
