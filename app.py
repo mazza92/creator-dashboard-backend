@@ -426,6 +426,7 @@ app.register_blueprint(ugc_program_bp)
 app.register_blueprint(ugc_supply_bp)
 app.register_blueprint(content_hub_bp)
 app.register_blueprint(local_bp)
+from routes.onboarding_preview import onboarding_preview_bp; app.register_blueprint(onboarding_preview_bp)
 app.register_blueprint(creator_approval_bp)
 
 from media_proxy_routes import media_proxy, persist_social_avatar
@@ -3248,7 +3249,7 @@ def onboarding_step2():
 
         data = request.get_json() or {}
         bio = data.get('bio', '').strip()
-        primary_age_range = data.get('primary_age_range', '').strip()
+        primary_age_range = data.get('primary_age_range', '').strip() or None
         regions = data.get('regions', [])
         # Country replaces regions (older clients still send regions; regions are derived from the country).
         try:
@@ -3258,8 +3259,7 @@ def onboarding_step2():
 
         if not bio:
             return jsonify({'error': 'Bio is required'}), 400
-        if not primary_age_range:
-            return jsonify({'error': 'Audience age range is required'}), 400
+        # Dec 2026 onboarding revamp: audience age is optional (added later in Portfolio).
         if not code and not regions:
             return jsonify({'error': 'Please choose your country'}), 400
 
@@ -3268,13 +3268,13 @@ def onboarding_step2():
 
         if code:
             cursor.execute(
-                'UPDATE creators SET bio = %s, primary_age_range = %s WHERE user_id = %s',
+                'UPDATE creators SET bio = %s, primary_age_range = COALESCE(%s, primary_age_range) WHERE user_id = %s',
                 (bio, primary_age_range, user_id)
             )
             creator_country.save_country(cursor, user_id, code, other)
         else:
             cursor.execute(
-                'UPDATE creators SET bio = %s, primary_age_range = %s, regions = %s WHERE user_id = %s',
+                'UPDATE creators SET bio = %s, primary_age_range = COALESCE(%s, primary_age_range), regions = %s WHERE user_id = %s',
                 (bio, primary_age_range, json.dumps(regions), user_id)
             )
         conn.commit()

@@ -57,6 +57,8 @@ CATEGORY_WORDS = {
     "travel": ("travel", "luggage"),
     "gaming": ("gaming", "video games"),
     "automotive": ("automotive", "car brands", "cars"),
+    # Dec 2026 onboarding "Never pitch me": cleaning products kept reaching beauty creators.
+    "household": ("household", "cleaning", "laundry", "dishwasher", "detergent"),
 }
 
 RETAILER_WORDS = {
