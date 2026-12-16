@@ -108,6 +108,18 @@ class CreatorProfileScraper:
         if not allow_html_fallback and not graph_denied:
             raise ValueError(f"Connect Instagram with Login to load @{handle}")
 
+        # Dec 2026: Apify first (Instagram blocks our servers), the in-house scraper second.
+        from services import apify_instagram
+        if apify_instagram.available():
+            try:
+                profile = apify_instagram.fetch_profile(handle, limit=12)
+                if diy_scrape_is_acceptable(profile, 'instagram'):
+                    print(f"[Scrape] ig @{handle} via apify")
+                    return profile
+                print(f"[Scrape] ig @{handle} apify thin; in-house fallback")
+            except apify_instagram.ApifyInstagramError as exc:
+                print(f"[Scrape] ig @{handle} apify failed ({exc}); in-house fallback")
+
         profile = diy_scrape_instagram(handle, results_limit=12)
         if profile.get('_partial_scrape'):
             raise ValueError(f"In-house Instagram scrape incomplete for @{handle}")
