@@ -114,17 +114,30 @@ def _fit_label(card: Dict[str, Any]) -> str:
     return "Worth a try"
 
 
-def first_brands(conn, creator_id: int, n: int = 4) -> List[Dict[str, Any]]:
+# A first week of outreach: the trial ramp (services/polly_autopilot TRIAL_RAMP 3, 4, then 5 a day) over 7 days.
+FIRST_WEEK_SENDS = 3 + 4 + 5 * 5
+POOL_N = 40
+
+
+def first_brands(conn, creator_id: int, n: int = 4) -> Dict[str, Any]:
+    """The first brands to show, plus the assistant's first week for this creator, counted from the same ranking:
+    brands lined up, how many have a checked contact, pitches it would send in week one, and their follow-ups."""
     from services.thanos import rank
-    ranking = rank(conn, creator_id, surface="polly", n=n)
+    ranking = rank(conn, creator_id, surface="polly", n=max(n, POOL_N))
+    cards = list(getattr(ranking, "brands", None) or [])
     out = []
-    for card in getattr(ranking, "brands", None) or []:
+    for card in cards[:n]:
         out.append({
             "id": card["id"], "name": card.get("name"), "slug": card.get("slug"), "logo": card.get("logo_url"),
             "category": card.get("category"), "reason": card.get("reply_reason") or "",
             "fit": _fit_label(card), "has_contact": bool(card.get("has_email_contact")),
         })
-    return out
+    with_email = sum(1 for c in cards if c.get("has_email_contact"))
+    week = min(with_email, FIRST_WEEK_SENDS)
+    return {
+        "brands": out,
+        "pipeline": {"sourced": len(cards), "emails_found": with_email, "pitches_week": week, "follow_ups": week},
+    }
 
 
 def pass_brand(conn, creator_id: int, brand_id: int) -> None:

@@ -51,7 +51,7 @@ def first_brands_route():
         if not cid:
             return jsonify({"success": True, "brands": []})
         n = max(1, min(int(request.args.get("n") or 4), 8))
-        return jsonify(_safe({"success": True, "brands": op.first_brands(conn, cid, n=n)}))
+        return jsonify(_safe({"success": True, **op.first_brands(conn, cid, n=n)}))
     except Exception as err:  # noqa: BLE001
         conn.rollback()
         print(f"[onboarding] first-brands failed user={user_id}: {type(err).__name__}: {err}")

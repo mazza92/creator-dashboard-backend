@@ -72,3 +72,19 @@ class PassedBrands(unittest.TestCase):
         with mock.patch("services.thanos.niches._for_you_should_skip_brand", return_value=False):
             self.assertTrue(engine._blocked({"id": 42, "brand_name": "X"}, prof))
             self.assertFalse(engine._blocked({"id": 43, "brand_name": "Y"}, prof))
+
+
+def test_first_brands_pipeline_counts_the_week(monkeypatch):
+    from services import onboarding_preview as op
+    import services.thanos as thanos
+
+    class R:
+        brands = [{"id": i, "name": f"B{i}", "match_score": 80, "has_email_contact": i % 2 == 0} for i in range(40)]
+
+    monkeypatch.setattr(thanos, "rank", lambda *a, **k: R())
+    out = op.first_brands(None, 1, n=4)
+    assert [b["id"] for b in out["brands"]] == [0, 1, 2, 3]
+    assert out["pipeline"] == {"sourced": 40, "emails_found": 20, "pitches_week": 20, "follow_ups": 20}
+
+    R.brands = [{"id": i, "has_email_contact": True} for i in range(40)]
+    assert op.first_brands(None, 1, n=3)["pipeline"]["pitches_week"] == op.FIRST_WEEK_SENDS
