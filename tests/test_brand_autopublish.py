@@ -264,3 +264,23 @@ class RadarCannotStopTheRun(unittest.TestCase):
         sql = conn.cursor.return_value.execute.call_args.args[0]
         self.assertIn("SELECT x.*, db.id AS discovered_id", sql)
         self.assertIn(") x", sql)
+
+
+class ExpiringLogos(unittest.TestCase):
+    """Dec 16 2026: Facebook / Instagram image links expire, so they're replaced or cleared."""
+
+    def test_expiring_cdn_link_is_not_a_logo(self):
+        self.assertFalse(ap.has_logo("https://scontent-bru2-1.xx.fbcdn.net/v/t39/x.jpg"))
+        self.assertFalse(ap.has_logo("https://scontent-cdg6-1.cdninstagram.com/v/t51/x.jpg"))
+        self.assertTrue(ap.has_logo("https://brand.com/logo.png"))
+
+    def test_repair_uses_the_website_logo_or_clears_it(self):
+        conn = mock.MagicMock()
+        rows = [{"id": 7, "website": "https://a.com"}, {"id": 8, "website": "https://b.com"}]
+        conn.cursor.return_value.fetchall.return_value = rows
+        logos = {"https://a.com": {"logo_url": "https://a.com/logo.png"},
+                 "https://b.com": {"logo_url": "https://scontent.fbcdn.net/x.jpg"}}
+        n = ap.repair_expiring_logos(conn, scrape=lambda site, logo_only=False: logos[site])
+        self.assertEqual(n, 2)
+        updates = [c.args[1] for c in conn.cursor.return_value.execute.call_args_list if "UPDATE" in c.args[0]]
+        self.assertEqual(updates, [("https://a.com/logo.png", 7), (None, 8)])

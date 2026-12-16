@@ -80,7 +80,9 @@ def validate(item: Dict[str, Any], source: str) -> Dict[str, Any]:
         "dropped_email": dropped,
         "description": _clean(item.get("description"), 2000), "hero_product": _clean(item.get("hero_product"), 200),
         "instagram_handle": _handle(item.get("instagram_handle")), "tiktok_handle": _handle(item.get("tiktok_handle")),
-        "logo_url": _clean(item.get("logo_url"), 1000), "category": (_clean(item.get("category"), 50) or "").lower() or None,
+        # Facebook / Instagram image links expire within weeks: never store one as a logo (Dec 2026).
+        "logo_url": None if any(h in (item.get("logo_url") or "") for h in ("fbcdn.net", "cdninstagram.com"))
+        else _clean(item.get("logo_url"), 1000), "category": (_clean(item.get("category"), 50) or "").lower() or None,
         "source_ref": _clean(item.get("source_ref") or item.get("source_url") or website, 500),
         "idempotency_key": _clean(item.get("idempotency_key"), 200),
     }

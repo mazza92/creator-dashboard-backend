@@ -28,6 +28,9 @@ from psycopg2.extras import RealDictCursor
 MIN_DESCRIPTION = 40
 MAX_TRIES = 6  # the daily cron fires twice: about 3 days of retries
 LOW_RES_LOGO = ("google.com/s2/favicons",)
+# Dec 16 2026: Facebook / Instagram image links are signed and expire (403 within weeks), so they're not a logo.
+EXPIRING_LOGO_HOSTS = ("fbcdn.net", "cdninstagram.com")
+EXPIRING_REPAIRS_PER_RUN = 8
 UNVERIFIED = ("", "unverified", "unknown")
 SENDABLE = ("valid", "catch-all")
 
@@ -71,9 +74,39 @@ def modes() -> Dict[str, str]:
     return out
 
 
+def expiring_logo(url: Optional[str]) -> bool:
+    return any(host in (url or "") for host in EXPIRING_LOGO_HOSTS)
+
+
 def has_logo(url: Optional[str]) -> bool:
     url = (url or "").strip()
-    return bool(url) and not any(bad in url for bad in LOW_RES_LOGO)
+    return bool(url) and not any(bad in url for bad in LOW_RES_LOGO) and not expiring_logo(url)
+
+
+def repair_expiring_logos(conn, limit: int = EXPIRING_REPAIRS_PER_RUN, scrape=None) -> int:
+    """Brands (published first) whose logo is an expiring Facebook/Instagram link: take the logo from their website,
+    or clear it so the app shows initials instead of a broken image. Returns how many were fixed."""
+    if scrape is None:
+        from services.brand_image_scraper import scrape_brand_images as scrape
+    cur = conn.cursor()
+    cur.execute("""SELECT id, website FROM pr_brands
+                   WHERE logo_url ILIKE ANY(%s)
+                   ORDER BY (status = 'published') DESC, id LIMIT %s""",
+                ([f"%{h}%" for h in EXPIRING_LOGO_HOSTS], limit))
+    fixed = 0
+    for row in cur.fetchall():
+        bid, site = (row["id"], row["website"]) if isinstance(row, dict) else (row[0], row[1])
+        logo = None
+        if site:
+            try:
+                logo = (scrape(site, logo_only=False) or {}).get("logo_url")
+            except Exception as err:
+                print(f"[autopublish] logo repair scrape failed for brand {bid}: {err}")
+        conn.cursor().execute("UPDATE pr_brands SET logo_url = %s, updated_at = NOW() WHERE id = %s",
+                              (logo if has_logo(logo) else None, int(bid)))
+        conn.commit()
+        fixed += 1
+    return fixed
 
 
 def has_description(text: Optional[str]) -> bool:
@@ -340,6 +373,11 @@ def _run(conn, *, limit: int, profiles: int, budget: float, clock: Callable[[], 
                            "waiting": {}, "stopped_early": False, "shadow_would_publish": 0, "other_drafts": 0,
                            "waiting_on_hunter": 0, "radar_checked": 0, "radar_contacts": 0, "radar_verified": 0}
     mode_by_source = modes()
+    try:
+        out["expiring_logos_fixed"] = repair_expiring_logos(conn)
+    except Exception as err:
+        print(f"[autopublish] expiring logo repair skipped: {err}")
+        conn.rollback()
     meta_budget = budget * META_SHARE
     meta_profiles = profiles - int(profiles * (1 - META_SHARE))  # the rest is kept for the other sources
     for brand in _drafts(conn, limit) if mode_by_source.get(META) == LIVE else []:
