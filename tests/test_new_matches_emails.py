@@ -36,3 +36,32 @@ def test_policy_retires_old_kinds_and_keeps_new_ones_free_only():
         assert decide(None, 1, k, False) == (False, 'retired')
     assert KIND in FREE_ONLY and KIND_MONTH in FREE_ONLY
     assert decide(None, 1, KIND, True) == (False, 'free_only')
+
+
+def test_second_email_waits_five_days_after_the_first(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from services import new_matches_emails as nm
+
+    now = datetime(2026, 12, 17, 16, tzinfo=timezone.utc)
+    rows = [{'creator_id': 1, 'creator_niches': [], 'approved_at': now - timedelta(days=12), 'sent_n': 1,
+             'last_sent': now - timedelta(days=1)},
+            {'creator_id': 2, 'creator_niches': [], 'approved_at': now - timedelta(days=12), 'sent_n': 1,
+             'last_sent': now - timedelta(days=6)},
+            {'creator_id': 3, 'creator_niches': [], 'approved_at': now - timedelta(days=3), 'sent_n': 0,
+             'last_sent': None}]
+
+    class Cur:
+        def execute(self, *a): pass
+        def fetchall(self): return rows
+
+    class PA:
+        @staticmethod
+        def utc_now(): return now
+        @staticmethod
+        def _cursor(conn): return Cur()
+
+    sent = []
+    monkeypatch.setattr(nm, '_pa', lambda: PA)
+    monkeypatch.setattr(nm, '_send', lambda conn, cid, kind, ref, *a: sent.append((cid, ref)) or {'creator_id': cid})
+    nm.email_new_matches(None, now=now)
+    assert sent == [(2, 2), (3, 1)]

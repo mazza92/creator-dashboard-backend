@@ -18,6 +18,7 @@ KIND = "new_matches"
 KIND_MONTH = "new_matches_month"
 FIRST_AFTER = timedelta(days=2)
 SECOND_AFTER = timedelta(days=7)
+SECOND_GAP = timedelta(days=5)
 WINDOW = timedelta(days=21)            # approved within this, else they're past the activation moment
 MONTH_DAYS = (1, 2, 3, 4, 5)       # ~3k recipients, 10 a run every 15 min
 MONTH_ACTIVE_WITHIN = timedelta(days=120)  # don't mail long-gone accounts on the 1st (deliverability)
@@ -182,8 +183,10 @@ def email_new_matches(conn, limit: int = 15, dry_run: bool = False, send_fn: Opt
             break
         sent_n = int(row.get("sent_n") or 0)
         approved = row["approved_at"] if row["approved_at"].tzinfo else row["approved_at"].replace(tzinfo=timezone.utc)
-        if sent_n >= 2 or (sent_n == 1 and approved > now - SECOND_AFTER):
-            continue
+        last = row.get("last_sent")
+        last = (last if last is None or last.tzinfo else last.replace(tzinfo=timezone.utc))
+        if sent_n >= 2 or (sent_n == 1 and (approved > now - SECOND_AFTER or (last and last > now - SECOND_GAP))):
+            continue  # the second one: day 7 at the earliest, and never sooner than 5 days after the first
         ref = sent_n + 1
         cid = int(row["creator_id"])
 
