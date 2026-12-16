@@ -240,6 +240,13 @@ def _blocked(brand: Dict[str, Any], prof: CreatorProfile) -> bool:
     except Exception as err:  # noqa: BLE001
         print(f"[Thanos] fit rules skipped: {err}")
     try:
+        # Brands the creator removed (onboarding "first brands", Polly's "Not a fit"): never suggested again.
+        passed = {int(i) for i in (prof.notes or {}).get("passed_brand_ids") or [] if str(i).isdigit()}
+        if passed and int(brand.get("id") or 0) in passed:
+            return True
+    except (TypeError, ValueError):
+        pass
+    try:
         from services.polly_prefs import brand_blocked
         if brand_blocked(card, prof.notes):
             return True
