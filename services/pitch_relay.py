@@ -22,6 +22,9 @@ import requests
 RESEND_API_URL = "https://api.resend.com/emails"
 SEND_VIA_NEWCOLLAB = "newcollab"
 SEND_VIA_GMAIL = "gmail"
+# The creator sends pitches themselves from the pitch drawer (Dec 2026): Autopilot stays off and no reminder asks
+# them to connect an inbox or resume it.
+SEND_VIA_MANUAL = "manual"
 
 
 def relay_domain() -> str:

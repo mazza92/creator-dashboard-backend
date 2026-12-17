@@ -18,6 +18,17 @@ def _row(**kw):
 
 
 class TestDueKind(unittest.TestCase):
+    def test_send_via_newcollab_never_gets_connect_gmail(self):
+        # Dec 2026: a creator sending through Newcollab who paused Autopilot got 7 "connect Gmail" emails.
+        row = _row(send_via="newcollab", enabled=False, paused_since=NOW - timedelta(days=1))
+        self.assertNotEqual(ah.due_kind(row, NOW), ah.GMAIL_KIND)
+        self.assertIsNone(ah.due_kind(_row(send_via="newcollab"), NOW))
+
+    def test_candidates_skip_creators_who_turned_reminders_off(self):
+        import inspect as _i
+        self.assertIn("nudges_off", _i.getsource(ah._candidates))
+        self.assertIn("nudges_off", _i.getsource(ah.offer_candidates))
+
     def test_gmail_missing_on_day_one(self):
         self.assertEqual(ah.due_kind(_row(), NOW), ah.GMAIL_KIND)
         self.assertEqual(ah.due_kind(_row(pro_since=NOW - timedelta(hours=3)), NOW), ah.GMAIL_KIND)
@@ -127,3 +138,23 @@ class TestJob(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestManualSender(unittest.TestCase):
+    def test_manual_sender_gets_no_gmail_or_paused_warning(self):
+        row = _row(send_via="manual", enabled=False, paused_since=NOW - timedelta(days=3))
+        self.assertNotEqual(ah.due_kind(row, NOW), ah.GMAIL_KIND)
+        self.assertIn("'manual'", inspect.getsource(ah._candidates))
+
+    def test_update_settings_manual_turns_autopilot_off_and_reminders_off(self):
+        from services import polly_autopilot as pa
+        cur = MagicMock()
+        conn = MagicMock()
+        with patch.object(pa, "ensure_autopilot_tables"), patch.object(pa, "_cursor", return_value=cur), \
+                patch.object(pa, "settings", return_value={}):
+            pa.update_settings(conn, 7, {"send_via": "manual"})
+        sql, args = cur.execute.call_args[0]
+        self.assertIn("send_via", sql)
+        self.assertIn("enabled", sql)
+        self.assertIn("nudges_off", sql)
+        self.assertEqual(args, (7, "manual", False, True))

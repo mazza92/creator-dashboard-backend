@@ -86,7 +86,9 @@ def _due_after(since: Optional[datetime], warned: Sequence[datetime], gaps: Sequ
 
 def due_kind(row: Dict[str, Any], now: datetime, gmail_available: bool = True) -> Optional[str]:
     """Which warning (if any) is due for this creator right now."""
-    gmail_missing = gmail_available and not row.get("gmail") and row.get("subscription_status") != "trialing"
+    # Sending through Newcollab (services.pitch_relay) needs no Gmail: never tell those creators to connect it.
+    gmail_missing = (gmail_available and not row.get("gmail") and row.get("subscription_status") != "trialing"
+                     and (row.get("send_via") or "gmail") not in ("newcollab", "manual"))
     if gmail_missing:
         since = row.get("revoked_at") or row.get("pro_since")
         if _due_after(since, row.get("gmail_warned") or [], GMAIL_GAPS, now):
@@ -245,7 +247,7 @@ def _candidates(conn, limit: int) -> List[Dict[str, Any]]:
         SELECT c.id AS creator_id, c.subscription_status,
                (SELECT u.email FROM users u WHERE u.id = c.user_id) AS account_email,
                c.subscription_started_at AS pro_since,
-               COALESCE(a.enabled, TRUE) AS enabled,
+               COALESCE(a.enabled, TRUE) AS enabled, a.send_via,
                CASE WHEN a.enabled IS FALSE THEN a.updated_at END AS paused_since,
                (g.creator_id IS NOT NULL AND g.revoked_at IS NULL) AS gmail,
                g.revoked_at, g.last_error AS gmail_error, g.email AS gmail_address,
@@ -261,6 +263,7 @@ def _candidates(conn, limit: int) -> List[Dict[str, Any]]:
         LEFT JOIN polly_autopilot a ON a.creator_id = c.id
         LEFT JOIN polly_gmail_accounts g ON g.creator_id = c.id
         WHERE (c.unlocks_tier = 'pro' OR LOWER(COALESCE(c.subscription_tier, '')) = 'pro')
+          AND NOT COALESCE(a.nudges_off, FALSE) AND COALESCE(a.send_via, '') <> 'manual'
           AND (a.enabled IS FALSE
                OR ((g.creator_id IS NULL OR g.revoked_at IS NOT NULL) AND COALESCE(a.send_via, 'gmail') <> 'newcollab'))
         ORDER BY last_warned NULLS FIRST, c.id
@@ -377,6 +380,7 @@ def offer_candidates(conn) -> List[Dict[str, Any]]:
         WHERE (c.unlocks_tier = 'pro' OR LOWER(COALESCE(c.subscription_tier, '')) = 'pro')
           AND LOWER(COALESCE(c.subscription_status, '')) IN ('active', 'trialing')
           AND g.creator_id IS NULL AND COALESCE(a.send_via, 'gmail') <> 'newcollab'
+          AND NOT COALESCE(a.nudges_off, FALSE)
           AND COALESCE(c.subscription_started_at, NOW() - INTERVAL '30 days') < NOW() - INTERVAL '24 hours'
           AND NOT EXISTS (SELECT 1 FROM polly_email_log l WHERE l.creator_id = c.id AND l.kind = %s AND l.ok)
         ORDER BY c.id""", (OFFER_KIND,))

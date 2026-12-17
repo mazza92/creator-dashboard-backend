@@ -326,6 +326,9 @@ def email_trial_journey(conn, limit: int = 40, dry_run: bool = False, send_fn: O
               and now >= first_sent_ready_at(first_sent)):
             kind = "trial_first_sent"
         elif age >= GMAIL_NUDGE_AFTER and not row["gmail"] and not row["nudged"] and not row["reminded"]:
+            from services.polly_autopilot import sending_nudges_off
+            if sending_nudges_off(conn, cid):
+                continue
             if _recently_emailed(conn, cid, ["trial_ending", "kit_view", "nudge", "polly_brief"], OTHER_ALERT_GAP):
                 continue
             kind = "trial_gmail"

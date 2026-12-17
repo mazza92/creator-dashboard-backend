@@ -75,6 +75,8 @@ _ADDED_COLUMNS = (
     ("polly_autopilot", "send_via", "TEXT"),
     # 'goal': follows the creator's monthly $ goal (services.creator_tracker); 'manual': picked by hand, kept.
     ("polly_autopilot", "target_source", "TEXT"),
+    # Creator asked never to be reminded to connect a sending inbox (they send pitches themselves). Dec 2026.
+    ("polly_autopilot", "nudges_off", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ("polly_autopilot_queue", "followups_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("polly_autopilot_queue", "announced_at", "TIMESTAMPTZ"),
     ("polly_autopilot_queue", "pitch_meta", "JSONB"),
@@ -182,7 +184,7 @@ def settings(conn, creator_id: int) -> Dict[str, Any]:
     ensure_autopilot_tables(conn)
     cur = _cursor(conn)
     cur.execute(
-        "SELECT enabled, monthly_target, deal_focus, send_days, followups, send_via FROM polly_autopilot "
+        "SELECT enabled, monthly_target, deal_focus, send_days, followups, send_via, nudges_off FROM polly_autopilot "
         "WHERE creator_id = %s",
         (creator_id,),
     )
@@ -196,6 +198,8 @@ def settings(conn, creator_id: int) -> Dict[str, Any]:
         "send_days": parse_send_days(row.get("send_days")),
         "followups": int(followups) if followups is not None else DEFAULT_FOLLOWUPS,
         "send_via": row.get("send_via") or "gmail",
+        "manual": (row.get("send_via") or "") == "manual",
+        "nudges_off": bool(row.get("nudges_off")),
         "trial_started_at": None,
     }
     started = trial_started_at(conn, creator_id)
@@ -232,6 +236,10 @@ def update_settings(conn, creator_id: int, patch: Dict[str, Any]) -> Dict[str, A
         from services.pitch_relay import relay_available
         if patch["send_via"] == "gmail" or relay_available():
             cols["send_via"] = patch["send_via"]
+            cols["nudges_off"] = False  # back on Autopilot: its reminders apply again
+    elif patch.get("send_via") == "manual":
+        # "I'll send my pitches myself": Autopilot off, and never a "connect Gmail" / "turn it back on" reminder.
+        cols.update({"send_via": "manual", "enabled": False, "nudges_off": True})
     if "followups" in patch:
         try:
             cols["followups"] = max(0, min(len(FOLLOWUP_GAPS), int(patch["followups"])))
@@ -252,6 +260,35 @@ def update_settings(conn, creator_id: int, patch: Dict[str, Any]) -> Dict[str, A
     return settings(conn, creator_id)
 
 
+def sending_nudges_off(conn, creator_id: int) -> bool:
+    """True when the creator never wants "connect Gmail / turn Autopilot back on" reminders."""
+    try:
+        ensure_autopilot_tables(conn)
+        cur = _cursor(conn)
+        cur.execute("SELECT nudges_off FROM polly_autopilot WHERE creator_id = %s", (creator_id,))
+        row = cur.fetchone() or {}
+        return bool(row.get("nudges_off"))
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False
+
+
+def set_sending_nudges_off(conn, creator_id: int, off: bool = True) -> None:
+    ensure_autopilot_tables(conn)
+    cur = _cursor(conn)
+    cur.execute(
+        """
+        INSERT INTO polly_autopilot (creator_id, enabled, nudges_off) VALUES (%s, FALSE, %s)
+        ON CONFLICT (creator_id) DO UPDATE SET nudges_off = EXCLUDED.nudges_off, updated_at = NOW()
+        """,
+        (creator_id, bool(off)),
+    )
+    conn.commit()
+
+
 def set_enabled(conn, creator_id: int, enabled: bool) -> None:
     ensure_autopilot_tables(conn)
     cur = _cursor(conn)
@@ -262,6 +299,13 @@ def set_enabled(conn, creator_id: int, enabled: bool) -> None:
         """,
         (creator_id, bool(enabled)),
     )
+    if enabled:
+        # Turning Autopilot on leaves "I send them myself": back to the default sender, reminders apply again.
+        cur.execute(
+            "UPDATE polly_autopilot SET send_via = 'gmail', nudges_off = FALSE "
+            "WHERE creator_id = %s AND send_via = 'manual'",
+            (creator_id,),
+        )
     conn.commit()
 
 
