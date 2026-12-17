@@ -137,6 +137,7 @@ def summary(conn, creator_id: int, *, is_pro: bool, now: Optional[datetime] = No
     via = _safe(conn, lambda: send_via(conn, creator_id), "gmail")
     gmail_ok = bool(account and account.get("connected_at") and not account.get("revoked_at"))
     can_send = gmail_ok or via == SEND_VIA_NEWCOLLAB
+    manual = via == "manual"  # sends pitches themselves: no "connect Gmail" / "paused" to-dos
     enabled = bool(prefs.get("enabled", True))
     past_due = str(creator.get("subscription_status") or "") == "past_due"
     running = is_pro and enabled and can_send and not past_due
@@ -157,7 +158,7 @@ def summary(conn, creator_id: int, *, is_pro: bool, now: Optional[datetime] = No
         "sent_month": int(month_counts.get("pitched") or 0),
     }
 
-    paused = "Paused" if is_pro and not enabled else None
+    paused = ("You send" if manual else "Paused") if is_pro and not enabled else None
     next_send = q.get("next_send")
     workflow: List[Dict[str, str]] = [
         {"id": "find", "title": "Finding brands",
@@ -174,19 +175,21 @@ def summary(conn, creator_id: int, *, is_pro: bool, now: Optional[datetime] = No
                    if work["written"] else "Each pitch is written for the brand and its product, from your portfolio.",
          "state": (paused or "Automated") if is_pro else "On Pro"},
         {"id": "send", "title": "Sending and following up",
-         "detail": ("Waiting for your Gmail to be connected." if is_pro and not can_send else
+         "detail": ("You send your pitches yourself from each brand's pitch drawer. Switch to Autopilot any time."
+                    if is_pro and manual else
+                    "Waiting for your Gmail to be connected." if is_pro and not can_send else
                     (f"Next pitches go out {_fmt_when(next_send, now)}"
                      + (f", {work['followups_scheduled']} follow-up{'s' if work['followups_scheduled'] != 1 else ''} scheduled this week."
                         if work["followups_scheduled"] else ".")) if next_send else
                     "Sends from your Gmail every weekday, with one follow-up in the same thread."),
-         "state": ("Needs Gmail" if is_pro and not can_send else paused or ("Scheduled" if is_pro else "On Pro"))},
+         "state": ("Manual" if is_pro and manual else "Needs Gmail" if is_pro and not can_send else paused or ("Scheduled" if is_pro else "On Pro"))},
     ]
 
     attention: List[Dict[str, str]] = []
     if past_due:
         attention.append({"id": "billing", "text": "Your last payment didn't go through, so Polly has paused.",
                           "action": "Update my card", "href": "/creator/dashboard/settings"})
-    if is_pro and not can_send:
+    if is_pro and not can_send and not manual:
         item = {"id": "gmail", "text": "Connect your Gmail so Polly can send your pitches.",
                 "action": "Connect Gmail", "href": "/creator/dashboard/matches?polly=1&autopilot=connect"}
         # Dec 2026: no Gmail (or won't connect it)? Polly sends as "you via Newcollab", replies go to their inbox.
@@ -196,7 +199,7 @@ def summary(conn, creator_id: int, *, is_pro: bool, now: Optional[datetime] = No
                             "Newcollab. Brands reply straight to your inbox.")
             item["alt"] = {"id": "relay", "action": "Send without Gmail"}
         attention.append(item)
-    if is_pro and not enabled:
+    if is_pro and not enabled and not manual:
         attention.append({"id": "paused", "text": "You paused Polly. Nothing is going out.",
                           "action": "Resume", "href": "/creator/dashboard/matches?polly=1&autopilot=open"})
     if int(q.get("held") or 0):
@@ -213,6 +216,7 @@ def summary(conn, creator_id: int, *, is_pro: bool, now: Optional[datetime] = No
     }
     return {
         "running": running,
+        "manual": bool(is_pro and manual),
         "is_pro": is_pro,
         "week_start": since.date().isoformat(),
         "work": work,

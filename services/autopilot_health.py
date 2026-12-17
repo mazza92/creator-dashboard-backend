@@ -88,7 +88,7 @@ def due_kind(row: Dict[str, Any], now: datetime, gmail_available: bool = True) -
     """Which warning (if any) is due for this creator right now."""
     # Sending through Newcollab (services.pitch_relay) needs no Gmail: never tell those creators to connect it.
     gmail_missing = (gmail_available and not row.get("gmail") and row.get("subscription_status") != "trialing"
-                     and (row.get("send_via") or "gmail") != "newcollab")
+                     and (row.get("send_via") or "gmail") not in ("newcollab", "manual"))
     if gmail_missing:
         since = row.get("revoked_at") or row.get("pro_since")
         if _due_after(since, row.get("gmail_warned") or [], GMAIL_GAPS, now):
@@ -263,7 +263,7 @@ def _candidates(conn, limit: int) -> List[Dict[str, Any]]:
         LEFT JOIN polly_autopilot a ON a.creator_id = c.id
         LEFT JOIN polly_gmail_accounts g ON g.creator_id = c.id
         WHERE (c.unlocks_tier = 'pro' OR LOWER(COALESCE(c.subscription_tier, '')) = 'pro')
-          AND NOT COALESCE(a.nudges_off, FALSE)
+          AND NOT COALESCE(a.nudges_off, FALSE) AND COALESCE(a.send_via, '') <> 'manual'
           AND (a.enabled IS FALSE
                OR ((g.creator_id IS NULL OR g.revoked_at IS NOT NULL) AND COALESCE(a.send_via, 'gmail') <> 'newcollab'))
         ORDER BY last_warned NULLS FIRST, c.id

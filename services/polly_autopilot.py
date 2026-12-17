@@ -184,7 +184,7 @@ def settings(conn, creator_id: int) -> Dict[str, Any]:
     ensure_autopilot_tables(conn)
     cur = _cursor(conn)
     cur.execute(
-        "SELECT enabled, monthly_target, deal_focus, send_days, followups, send_via FROM polly_autopilot "
+        "SELECT enabled, monthly_target, deal_focus, send_days, followups, send_via, nudges_off FROM polly_autopilot "
         "WHERE creator_id = %s",
         (creator_id,),
     )
@@ -198,6 +198,8 @@ def settings(conn, creator_id: int) -> Dict[str, Any]:
         "send_days": parse_send_days(row.get("send_days")),
         "followups": int(followups) if followups is not None else DEFAULT_FOLLOWUPS,
         "send_via": row.get("send_via") or "gmail",
+        "manual": (row.get("send_via") or "") == "manual",
+        "nudges_off": bool(row.get("nudges_off")),
         "trial_started_at": None,
     }
     started = trial_started_at(conn, creator_id)
@@ -234,6 +236,10 @@ def update_settings(conn, creator_id: int, patch: Dict[str, Any]) -> Dict[str, A
         from services.pitch_relay import relay_available
         if patch["send_via"] == "gmail" or relay_available():
             cols["send_via"] = patch["send_via"]
+            cols["nudges_off"] = False  # back on Autopilot: its reminders apply again
+    elif patch.get("send_via") == "manual":
+        # "I'll send my pitches myself": Autopilot off, and never a "connect Gmail" / "turn it back on" reminder.
+        cols.update({"send_via": "manual", "enabled": False, "nudges_off": True})
     if "followups" in patch:
         try:
             cols["followups"] = max(0, min(len(FOLLOWUP_GAPS), int(patch["followups"])))
@@ -293,6 +299,13 @@ def set_enabled(conn, creator_id: int, enabled: bool) -> None:
         """,
         (creator_id, bool(enabled)),
     )
+    if enabled:
+        # Turning Autopilot on leaves "I send them myself": back to the default sender, reminders apply again.
+        cur.execute(
+            "UPDATE polly_autopilot SET send_via = 'gmail', nudges_off = FALSE "
+            "WHERE creator_id = %s AND send_via = 'manual'",
+            (creator_id,),
+        )
     conn.commit()
 
 
