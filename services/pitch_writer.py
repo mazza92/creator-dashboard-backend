@@ -87,6 +87,9 @@ IDEA_BANK: Dict[str, List[str]] = {
     "pet": ["a day-in-the-life video with my pet and it", "a first-reaction unboxing with my pet",
             "a 'pet routine' video featuring it", "a 'things my pet can't live without' video",
             "an honest one-week test with my pet", "a 'walk with us' video featuring it"],
+    "travel": ["a 'what's in my carry-on' video featuring it", "a 'pack with me' video with it in the bag",
+               "a 'travel day essentials' video", "a 'hotel room reset' video with it in shot",
+               "a 'things I never travel without' video", "an honest 'tested it on my last trip' video"],
     "tech": ["a 30-second 'how I use it every day' video", "a desk setup video featuring it",
              "a quick unboxing + first-impressions video", "a 'tech I actually use' video",
              "an honest one-week review", "a 'productivity setup' video with it"],
@@ -331,7 +334,10 @@ OPENER_SYSTEM = (
     "already use or own the product. No greeting, no sign-off, no links, no hashtags, at most one emoji. "
     "Open naturally and vary it; don't start with 'I envision' or 'Imagine', or with any opening in avoid_openings. "
     "If product starts with 'your ' it is the brand's range, not a product: never name or invent a specific "
-    "product, refer to it as given."
+    "product, refer to it as given. "
+    "Do NOT introduce the creator (no 'As a ... creator', no 'I'm a ... creator'): the next line already does. "
+    "If niche_fits_brand is false, don't connect the product to the creator's niche (a travel creator doesn't "
+    "film a home makeover 'for travel content'): pitch the video idea on its own, about the product."
 )
 
 REVIEW_SYSTEM = (
@@ -353,6 +359,7 @@ def write_opener(facts: Dict[str, Any], profile: Dict[str, Any], llm: Callable =
     payload = {
         "brand": facts["brand"], "product": facts["product"], "brand_category": facts.get("category") or "",
         "creator_niche": facts.get("niche") or "", "platform": facts.get("platform") or "",
+        "niche_fits_brand": bool(facts.get("niche_fits", True)),
         "structure": facts["structure"],
         "structure_hint": {
             "idea_first": "Open with the video idea itself.",
@@ -376,10 +383,36 @@ def write_opener(facts: Dict[str, Any], profile: Dict[str, Any], llm: Callable =
 def fallback_opener(facts: Dict[str, Any]) -> str:
     idea = (facts.get("ideas") or DEFAULT_IDEAS)[0]
     product = facts["product"]
-    if facts["structure"] == "fan_first":
+    # "fits right into the kind of content my audience saves" is only true inside the creator's niche.
+    if facts["structure"] == "fan_first" and facts.get("niche_fits", True):
         lead = product[:1].upper() + product[1:]
         return f"{lead} fits right into the kind of content my audience saves. I'd love to make {idea} for it."
     return f"I have an idea for {product}: {idea}, short and easy to reuse in your ads."
+
+
+# "As a food content creator, ..." / "I'm a travel creator and ..." in the opener repeats the intro line right after
+# it (Dec 2026 send audit: "As a food content creator, I want to feature ... I'm a food creator.").
+SELF_INTRO = re.compile(r"(?i)\b(?:as an? [\w&' -]{0,40}?creator\b|i'?m an? [\w&' -]{0,40}?creator\b)")
+_LEADING_SELF_INTRO = re.compile(r"(?i)^\s*as an? [\w&' -]{0,40}?creator\s*,\s*")
+
+
+def strip_self_intro(opener: str) -> str:
+    """Drop a leading 'As a <niche> creator,' so the pitch never introduces the creator twice."""
+    out = _LEADING_SELF_INTRO.sub("", str(opener or ""), count=1)
+    return out[:1].upper() + out[1:] if out else out
+
+
+def niche_fits(category: str, niche: str) -> bool:
+    """True when the brand's category is (or neighbours) the creator's niche, or either is unknown."""
+    cat = str(category or "").lower().strip()
+    nic = str(niche or "").lower()
+    if not cat or not nic:
+        return True
+    words = set(re.findall(r"[a-z]+", nic))
+    if cat in words or cat in nic:
+        return True
+    from services.thanos.niches import FOR_YOU_RELATED_NICHES as REL
+    return any(cat in REL.get(w, []) or w in REL.get(cat, []) for w in words)
 
 
 def opener_issues(opener: str, facts: Dict[str, Any]) -> List[str]:
@@ -400,6 +433,8 @@ def opener_issues(opener: str, facts: Dict[str, Any]) -> List[str]:
         issues.append("template text left in")
     if re.search(r"(?i)\b(i'?ve (been )?using|i use|i love using|my favou?rite)\b", opener):
         issues.append("don't claim personal use")
+    if SELF_INTRO.search(opener):
+        issues.append("don't introduce the creator in the opener (no 'As a ... creator' / 'I'm a ... creator')")
     if re.match(r"(?i)\s*(i envision|imagine|picture this)\b", opener):
         issues.append("don't start with 'I envision' or 'Imagine'")
     if not facts.get("product_verified") and invents_product(opener, facts):
@@ -528,7 +563,10 @@ def build_facts(pitch: Dict[str, Any], *, brand: Dict[str, Any], profile: Dict[s
     niche = (pitch.get("niche") or (pitch.get("creator_stats") or {}).get("niche") or "").strip()
     # The video idea fits the product (an algae oil never gets an outfit-switch idea): brand category first,
     # the creator's niche only when the brand has none.
-    ideas = ideas_for(brand.get("category") or niche or "")
+    fits = niche_fits(brand.get("category") or "", niche)
+    # A product outside the creator's niche gets a plain, product-led idea (unboxing, daily use, honest review),
+    # not the category's signature video: a travel creator shouldn't pitch a "before/after corner makeover".
+    ideas = ideas_for(brand.get("category") or niche or "") if fits else DEFAULT_IDEAS
     # Sunscreen isn't a night product (Nov 2026: a Supergoop pitch proposed a night-routine video).
     if re.search(r"(?i)\b(spf|sunscreen|sun ?cream|sun ?screen|uv)\b",
                  f"{product} {brand_name} {brand.get('hero_product') or ''} {brand.get('description') or ''}"):
@@ -546,6 +584,7 @@ def build_facts(pitch: Dict[str, Any], *, brand: Dict[str, Any], profile: Dict[s
         "avoid_openings": [o for o in (avoid_openings or []) if o][:20],
         "category": brand.get("category") or "",
         "niche": niche,
+        "niche_fits": fits,
         "platform": pitch.get("platform") or "",
         "followers": pitch.get("followers") or "",
         "engagement": engagement,
@@ -637,10 +676,10 @@ def finalize_pitch(pitch: Optional[Dict[str, Any]], *, brand: Dict[str, Any], no
         subject = pick_subject(facts["brand"], facts["product"] if facts["product_verified"] else "",
                                facts["first"], seed or str(brand.get("id")), niche=facts.get("niche") or "")
         source = "gemini"
-        opener = write_opener(facts, profile, llm)
+        opener = strip_self_intro(write_opener(facts, profile, llm))
         problems = opener_issues(opener, facts)
         if problems:
-            opener = write_opener(facts, profile, llm, feedback="; ".join(problems))
+            opener = strip_self_intro(write_opener(facts, profile, llm, feedback="; ".join(problems)))
             problems = opener_issues(opener, facts)
         if problems:
             opener, source = fallback_opener(facts), "template"
