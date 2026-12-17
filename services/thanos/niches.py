@@ -17,6 +17,83 @@ SENSITIVE_CATEGORIES = ['intimacy', 'adult', 'sexual wellness']
 SENSITIVE_ALLOWED_NICHES = ['beauty', 'wellness', 'lifestyle', 'self-care']
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Beauty lane gate + bio inference (Dec 2026 matching audit: 72.5% of Autopilot pitches matched a niche the creator
+# picked; "lifestyle" creators only 49.5%; 219 beauty pitches in 30 days went to creators who never chose beauty).
+# ---------------------------------------------------------------------------------------------------------------
+
+BEAUTY_FAMILY = frozenset({'beauty', 'skincare', 'makeup', 'haircare', 'cosmetics'})
+# Niches that say nothing about which brands fit: read the bio and content instead.
+VAGUE_INTERESTS = frozenset({'lifestyle', 'other', 'general', 'ugc', 'ugc_creator', 'content creator', 'creator'})
+
+_BIO_LEXICON = (
+    ('baby', r"\b(mom|moms|mommy|mum|mums|mama|mamma|mother|motherhood|momlife|momtok|sahm|stay[- ]at[- ]home|"
+             r"kids|kiddos|littles|little ones?|toddlers?|babies|baby|newborn|pregnan\w*|parenting|parents?|"
+             r"dad|dads|daddy|fatherhood|family of \d+)\b"),
+    ('home', r"\b(home|homes|house|interiors?|interior design\w*|decor|home ?decor|cleaning|clean with me|"
+             r"organi[sz]\w*|declutter\w*|diy|renovat\w*|apartment)\b"),
+    ('food', r"\b(recipes?|cook|cooking|baking|baker|foodie|food|kitchen|meal ?prep|chef)\b"),
+    ('fitness', r"\b(fitness|gym|workouts?|pilates|yoga|runner|running|strength training|athlete)\b"),
+    ('beauty', r"\b(makeup|make-up|(?<!natural )beauty|grwm|cosmetics?|lipsticks?|mua|nails?|lashes)\b"),
+    ('skincare', r"\b(skincare|skin care|skin-care|esthetician|aesthetician|acne|spf)\b"),
+    ('haircare', r"\b(haircare|hair care|curly hair|curls|hairstyl\w*|wigs?)\b"),
+    ('pet', r"\b(dogs?|puppy|puppies|cats?|kitten|pets?|dog mom|cat mom)\b"),
+    ('travel', r"\b(travel\w*|wanderlust|trips?|explor(?:e|er|ing) the world)\b"),
+    ('fashion', r"\b(fashion|outfits?|ootd|stylist|style inspo)\b"),
+    ('wellness', r"\b(wellness|self[- ]care|mindful\w*|holistic)\b"),
+    ('tech', r"\b(tech|gadgets?|techie)\b"),
+    ('gaming', r"\b(gaming|gamer|twitch|streamer)\b"),
+)
+_BIO_RES = tuple((niche, re.compile(rx, re.I)) for niche, rx in _BIO_LEXICON)
+
+
+def _text_of(*parts) -> str:
+    out = []
+    for p in parts:
+        if isinstance(p, (list, tuple, set)):
+            out.extend(str(x) for x in p if x)
+        elif p:
+            out.append(str(p))
+    return ' '.join(out)
+
+
+def bio_niches(*texts) -> list:
+    """Niches a creator's bio / content themes clearly point at, most specific first. Pure."""
+    blob = _text_of(*texts)
+    if not blob.strip():
+        return []
+    return [niche for niche, rx in _BIO_RES if rx.search(blob)]
+
+
+def beauty_signal(interests=None, scrape=None, bio: str = '') -> bool:
+    """True when beauty brands are right for this creator: they picked a beauty niche, their content is about
+    beauty, or their bio says so. Without it, beauty/skincare/makeup/haircare never reach their matches."""
+    for n in (interests or []):
+        if set(normalize_niche(str(n))) & BEAUTY_FAMILY:
+            return True
+    scrape = scrape or {}
+    # The main content lane only: scraped secondary topics list "beauty" for most lifestyle accounts, and a
+    # creator who picked activewear/lifestyle/fashion shouldn't get skincare brands from that alone.
+    primary = scrape.get('primary_niche')
+    if primary and set(normalize_niche(str(primary))) & BEAUTY_FAMILY:
+        return True
+    found = bio_niches(bio, scrape.get('raw_bio'), scrape.get('content_themes'))
+    return bool(set(found) & BEAUTY_FAMILY)
+
+
+def inferred_interests(interests, scrape=None, bio: str = '') -> list:
+    """Picked niches, plus what the bio and content say when the picks are vague ("lifestyle" only)."""
+    picked = [str(n).lower() for n in (interests or []) if n]
+    tokens = set()
+    for n in picked:
+        tokens.update(normalize_niche(n))
+    if picked and not tokens <= VAGUE_INTERESTS:
+        return picked
+    scrape = scrape or {}
+    found = [n for n in bio_niches(bio, scrape.get('raw_bio'), scrape.get('content_themes')) if n not in picked]
+    return found + picked
+
+
 def excluded_categories_for(niches):
     """Sensitive categories stay out unless the creator works in beauty, wellness, lifestyle or self-care."""
     lowered = [str(n).lower() for n in (niches or [])]
@@ -77,13 +154,15 @@ FOR_YOU_RELATED_NICHES = {
     # Fashion stays within style/apparel — not parenting/lifestyle mom finds
     'fashion': ['accessories', 'activewear', 'athleisure'],
     'luxury': ['fashion', 'accessories'],
-    # Lifestyle/parenting: adjacent product finds — NOT specialty baby carriers by default
-    'lifestyle': ['home', 'food', 'wellness', 'beauty', 'skincare'],
-    'parenting': ['family', 'home', 'lifestyle', 'beauty', 'skincare', 'wellness'],
+    # Lifestyle/parenting: adjacent home and family finds. Never beauty/skincare (Dec 2026: a "lifestyle" mom of 3
+    # got 129 of 175 pitches sent to makeup and skincare brands; beauty is the directory's biggest pool, so any
+    # beauty in the pool floods it). Beauty comes only from a beauty signal (services.thanos.niches.beauty_signal).
+    'lifestyle': ['home', 'food', 'wellness'],
+    'parenting': ['baby', 'kids', 'family', 'home', 'lifestyle', 'wellness'],
     'baby': ['parenting', 'kids', 'family', 'home', 'lifestyle'],
     'kids': ['parenting', 'baby', 'family', 'home', 'lifestyle'],
-    'family': ['parenting', 'home', 'lifestyle', 'food', 'beauty'],
-    'mom': ['parenting', 'family', 'home', 'lifestyle', 'beauty', 'skincare'],
+    'family': ['parenting', 'baby', 'home', 'lifestyle', 'food'],
+    'mom': ['parenting', 'baby', 'family', 'home', 'lifestyle'],
     'fitness': ['athleisure', 'activewear', 'sports'],  # NOT wellness
     'activewear': ['fitness', 'athleisure', 'sports'],
     'athleisure': ['fitness', 'activewear', 'sports'],
