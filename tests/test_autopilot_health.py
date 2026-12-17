@@ -18,6 +18,17 @@ def _row(**kw):
 
 
 class TestDueKind(unittest.TestCase):
+    def test_send_via_newcollab_never_gets_connect_gmail(self):
+        # Dec 2026: a creator sending through Newcollab who paused Autopilot got 7 "connect Gmail" emails.
+        row = _row(send_via="newcollab", enabled=False, paused_since=NOW - timedelta(days=1))
+        self.assertNotEqual(ah.due_kind(row, NOW), ah.GMAIL_KIND)
+        self.assertIsNone(ah.due_kind(_row(send_via="newcollab"), NOW))
+
+    def test_candidates_skip_creators_who_turned_reminders_off(self):
+        import inspect as _i
+        self.assertIn("nudges_off", _i.getsource(ah._candidates))
+        self.assertIn("nudges_off", _i.getsource(ah.offer_candidates))
+
     def test_gmail_missing_on_day_one(self):
         self.assertEqual(ah.due_kind(_row(), NOW), ah.GMAIL_KIND)
         self.assertEqual(ah.due_kind(_row(pro_since=NOW - timedelta(hours=3)), NOW), ah.GMAIL_KIND)

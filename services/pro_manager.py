@@ -337,9 +337,12 @@ def load_board_facts(conn, creator_id: int, kit: Optional[Dict[str, Any]] = None
         if sent_at >= start:
             sent_week += 1
     target = effective_target(prefs.get("monthly_target"))
+    from services.polly_autopilot import sending_nudges_off
     return {
         "gmail_available": available,
-        "gmail_connected": bool(account and not account.get("revoked_at")),
+        # Sends via Newcollab or asked for no sending reminders: the board has no "Connect Gmail" task for them.
+        "gmail_connected": bool(account and not account.get("revoked_at"))
+        or prefs.get("send_via") == "newcollab" or sending_nudges_off(conn, creator_id),
         "kit_published": bool((kit or {}).get("published")),
         "autopilot": {
             "weekly_target": max(1, -(-target // 4)),

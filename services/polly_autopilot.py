@@ -75,6 +75,8 @@ _ADDED_COLUMNS = (
     ("polly_autopilot", "send_via", "TEXT"),
     # 'goal': follows the creator's monthly $ goal (services.creator_tracker); 'manual': picked by hand, kept.
     ("polly_autopilot", "target_source", "TEXT"),
+    # Creator asked never to be reminded to connect a sending inbox (they send pitches themselves). Dec 2026.
+    ("polly_autopilot", "nudges_off", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ("polly_autopilot_queue", "followups_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("polly_autopilot_queue", "announced_at", "TIMESTAMPTZ"),
     ("polly_autopilot_queue", "pitch_meta", "JSONB"),
@@ -250,6 +252,35 @@ def update_settings(conn, creator_id: int, patch: Dict[str, Any]) -> Dict[str, A
         )
         conn.commit()
     return settings(conn, creator_id)
+
+
+def sending_nudges_off(conn, creator_id: int) -> bool:
+    """True when the creator never wants "connect Gmail / turn Autopilot back on" reminders."""
+    try:
+        ensure_autopilot_tables(conn)
+        cur = _cursor(conn)
+        cur.execute("SELECT nudges_off FROM polly_autopilot WHERE creator_id = %s", (creator_id,))
+        row = cur.fetchone() or {}
+        return bool(row.get("nudges_off"))
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False
+
+
+def set_sending_nudges_off(conn, creator_id: int, off: bool = True) -> None:
+    ensure_autopilot_tables(conn)
+    cur = _cursor(conn)
+    cur.execute(
+        """
+        INSERT INTO polly_autopilot (creator_id, enabled, nudges_off) VALUES (%s, FALSE, %s)
+        ON CONFLICT (creator_id) DO UPDATE SET nudges_off = EXCLUDED.nudges_off, updated_at = NOW()
+        """,
+        (creator_id, bool(off)),
+    )
+    conn.commit()
 
 
 def set_enabled(conn, creator_id: int, enabled: bool) -> None:
