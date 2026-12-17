@@ -111,6 +111,7 @@ HOLD_MESSAGES: Dict[str, str] = {
     "greets_other_brand": "it opens with \"Hi {x}\", which is a different brand",
     "names_other_brand": "it mentions {x}, a different brand",
     "wrong_inbox": "the only address we have is a {x}@ inbox, which brands don't read for collabs",
+    "off_niche": "it's a {x} brand, and nothing in your niches or content says {x}",
 }
 
 

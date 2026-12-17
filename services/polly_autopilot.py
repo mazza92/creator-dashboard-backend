@@ -819,8 +819,12 @@ def _quality_check(conn, item: Dict[str, Any]) -> Dict[str, Any]:
                          AND created_at > NOW() - INTERVAL '120 days'""", (item["creator_id"], item["brand_id"]))
         others = [r["brand_name"] for r in cur.fetchall()]
         meta = item.get("pitch_meta") if isinstance(item.get("pitch_meta"), dict) else {}
-        return check({**item, "product": meta.get("product") or ""},
-                     creator_first=_creator_names(conn, item["creator_id"])["first"], other_brands=others)
+        out = check({**item, "product": meta.get("product") or ""},
+                    creator_first=_creator_names(conn, item["creator_id"])["first"], other_brands=others)
+        off = _off_niche_hold(conn, item)
+        if off:
+            out["holds"] = list(out.get("holds") or []) + [off]
+        return out
     except Exception as err:  # noqa: BLE001
         print(f"[Polly autopilot] quality check skipped for item {item.get('id')}: {err}")
         try:
@@ -828,6 +832,37 @@ def _quality_check(conn, item: Dict[str, Any]) -> Dict[str, Any]:
         except Exception:
             pass
         return {"subject": item.get("subject"), "body": item.get("body"), "fixes": [], "holds": []}
+
+
+def _off_niche_hold(conn, item: Dict[str, Any]) -> Optional[str]:
+    """'off_niche:<category>' for a beauty/skincare/makeup/haircare brand queued for a creator with no beauty
+    signal (picked niches, content, bio), unless the creator saved or picked that brand themselves. Catches pitches
+    queued before the Dec 2026 matching fix, and anything a future matching change lets through."""
+    from services.thanos import niches as N
+
+    cur = _cursor(conn)
+    cur.execute("""
+        SELECT LOWER(COALESCE(b.category, '')) AS category, c.creator_niches, c.bio,
+               p.primary_niche, p.secondary_niches, p.raw_bio, p.content_themes,
+               EXISTS (SELECT 1 FROM creator_brand_targets t
+                       WHERE t.creator_id = c.id AND t.brand_id = b.id) AS targeted,
+               EXISTS (SELECT 1 FROM creator_pipeline cp
+                       WHERE cp.creator_id = c.id AND cp.brand_id = b.id AND cp.stage = 'saved') AS saved
+        FROM creators c
+        JOIN pr_brands b ON b.id = %s
+        LEFT JOIN LATERAL (SELECT * FROM creator_profile_data d WHERE d.user_id = c.user_id
+                           ORDER BY d.scraped_at DESC NULLS LAST LIMIT 1) p ON TRUE
+        WHERE c.id = %s
+    """, (item.get("brand_id"), item.get("creator_id")))
+    row = cur.fetchone()
+    if not row or row.get("category") not in N.BEAUTY_FAMILY or row.get("targeted") or row.get("saved"):
+        return None
+    scrape = {"primary_niche": row.get("primary_niche"), "secondary_niches": row.get("secondary_niches") or [],
+              "raw_bio": row.get("raw_bio"), "content_themes": row.get("content_themes") or []}
+    interests = N.inferred_interests(list(row.get("creator_niches") or []), scrape, row.get("bio") or "")
+    if N.beauty_signal(interests, scrape, row.get("bio") or ""):
+        return None
+    return f"off_niche:{row['category']}"
 
 
 def _creator_names(conn, creator_id: int) -> Dict[str, str]:
@@ -1299,6 +1334,13 @@ def run_autopilot(
         # Content gate (services.send_quality): nothing broken reaches a brand. Mechanical fixes are applied;
         # anything else holds the pitch and tells the creator what to change (once per run).
         quality = _quality_check(conn, item)
+        off_niche = [h for h in quality["holds"] if h.startswith("off_niche:")]
+        if off_niche:
+            # Wrong niche for this creator (matching guard): skip quietly, nothing for them to fix.
+            _set(conn, item["id"], status="skipped", error=off_niche[0][:120])
+            out.setdefault("off_niche", 0)
+            out["off_niche"] += 1
+            continue
         if quality["holds"]:
             _set(conn, item["id"], status="skipped", error=("quality:" + ",".join(quality["holds"]))[:300])
             if cid not in quality_noted:

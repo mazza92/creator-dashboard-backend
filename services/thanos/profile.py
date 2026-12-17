@@ -82,7 +82,7 @@ def load_profile(conn, creator_id: int, notes: Optional[Dict] = None, scrape: Op
     creator_id = int(creator_id)
     row = (_rows(conn, """
         SELECT c.user_id, c.niche, c.creator_niches, c.creator_followers, c.followers_count, c.country,
-               mk.total_followers
+               mk.total_followers, c.bio
         FROM creators c LEFT JOIN media_kits mk ON mk.creator_id = c.id
         WHERE c.id = %s LIMIT 1
     """, (creator_id,)) or [None])[0]
@@ -127,9 +127,20 @@ def load_profile(conn, creator_id: int, notes: Optional[Dict] = None, scrape: Op
             scrape = {}
     prof.scrape = scrape or {}
 
+    # Vague picks ("lifestyle" only): read the bio and content too, so a mom of 3 matches baby/home/food brands.
+    try:
+        bio = str(_val(row, "bio", 7) or "") if row is not None else ""
+    except (IndexError, KeyError):  # older row shapes (tests, callers passing their own rows)
+        bio = ""
+    prof.interests = N.inferred_interests(prof.interests, prof.scrape, bio)
     prof.categories = sorted(set(N._build_for_you_category_pool(prof.scrape or None, prof.interests) or []))
     prof.roster_categories = set(N._roster_category_pool(prof.scrape or None, prof.interests) or [])
     prof.excluded_categories = N.excluded_categories_for(prof.interests)
+    # Beauty lane gate: no beauty signal, no beauty brands at any level (the SQL excludes them outright).
+    if not N.beauty_signal(prof.interests, prof.scrape, bio):
+        prof.categories = [c for c in prof.categories if c not in N.BEAUTY_FAMILY]
+        prof.roster_categories = {c for c in prof.roster_categories if c not in N.BEAUTY_FAMILY}
+        prof.excluded_categories = sorted(set(prof.excluded_categories) | set(N.BEAUTY_FAMILY))
     try:
         prof.fit_profile = N._prepare_for_you_profile(dict(prof.scrape or {}), prof.interests, prof.followers) or {}
     except Exception as err:  # noqa: BLE001
