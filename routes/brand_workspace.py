@@ -686,6 +686,106 @@ def insight_poll(run_id):
 
 # ----- admin ----------------------------------------------------------------------------------
 
+# ----- Creator programs (Creator Ads) from a creator's portfolio: saved for review, nothing sent yet (Dec 2026) ----
+
+LOOKUPS_PER_HOUR = 30
+SAVES_PER_HOUR = 40
+
+
+def _ip():
+    return (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()[:64]
+
+
+def _program_error(err):
+    return jsonify({"success": False, "code": err.code, "error": str(err)}), err.status
+
+
+@brand_workspace_bp.route("/api/brand-workspace/programs/lookup", methods=["GET"])
+def program_lookup():
+    """?website=: brand details to prefill step 1 (Atlas, Shopify store, then the page)."""
+    from services import creator_programs as cp
+
+    conn = _conn()
+    try:
+        if cp.recent_events(conn, _ip(), "scan") >= LOOKUPS_PER_HOUR:
+            return jsonify({"success": False, "error": "Too many scans. Fill in your details below."}), 429
+        cp.log_event(conn, request.args.get("creator"), "scan", request.args.get("cta"), ip=_ip())
+        return jsonify({"success": True, **cp.lookup(conn, request.args.get("website"))})
+    except cp.ProgramError as err:
+        return _program_error(err)
+    finally:
+        conn.close()
+
+
+@brand_workspace_bp.route("/api/brand-workspace/programs", methods=["POST"])
+def program_save():
+    """Create / update a program: stage details | earn | submit. Submit sets it pending review and emails the founder."""
+    from services import creator_programs as cp
+
+    conn = _conn()
+    try:
+        if cp.recent_events(conn, _ip(), "details") + cp.recent_events(conn, _ip(), "submit") >= SAVES_PER_HOUR:
+            return jsonify({"success": False, "error": "Too many attempts. Try again in a little while."}), 429
+        return jsonify({"success": True, **cp.save(conn, _body(), ip=_ip())})
+    except cp.ProgramError as err:
+        return _program_error(err)
+    finally:
+        conn.close()
+
+
+@brand_workspace_bp.route("/api/brand-workspace/programs/similar", methods=["GET"])
+def program_similar():
+    from services import creator_programs as cp
+
+    conn = _conn()
+    try:
+        return jsonify({"success": True, "creators": cp.similar(conn, request.args.get("creator"))})
+    finally:
+        conn.close()
+
+
+@brand_workspace_bp.route("/api/brand-workspace/programs/<token>/invites", methods=["POST"])
+def program_invites(token):
+    from services import creator_programs as cp
+
+    conn = _conn()
+    try:
+        return jsonify({"success": True, **cp.add_invites(conn, token, _body().get("creators"))})
+    except cp.ProgramError as err:
+        return _program_error(err)
+    finally:
+        conn.close()
+
+
+@brand_workspace_bp.route("/api/brand-workspace/programs/event", methods=["POST"])
+def program_event():
+    """{creator, event: 'open', cta}: the program page was opened (funnel). Always 200."""
+    from services import creator_programs as cp
+
+    body = _body()
+    if body.get("event") != "open":
+        return jsonify({"success": True})
+    conn = _conn()
+    try:
+        cp.log_event(conn, body.get("creator"), "open", body.get("cta"), ip=_ip())
+        return jsonify({"success": True})
+    finally:
+        conn.close()
+
+
+@brand_workspace_bp.route("/api/admin/creator-programs", methods=["GET"])
+@admin_required
+def admin_creator_programs():
+    from routes.polly import json_safe
+    from services import creator_programs as cp
+
+    conn = _conn()
+    try:
+        return jsonify({"success": True, **json_safe(cp.admin_list(conn))})
+    finally:
+        conn.close()
+
+
 @brand_workspace_bp.route("/api/admin/brand-accounts", methods=["GET"])
 @admin_required
 def admin_list():
