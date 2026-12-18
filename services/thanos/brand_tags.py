@@ -52,8 +52,11 @@ Return JSON: {{"brands": [{{"id": <id>, "niches": ["..."]}}]}} with every brand 
 
 
 def ensure_schema(conn) -> None:
+    """Dec 18 2026: through db_ddl.ensure_columns. Running SCHEMA_SQL as is every 5 minutes took pr_brands'
+    exclusive lock each time; once it waited 100 s behind a reader and the API ran out of connections."""
+    from services.db_ddl import ensure_columns
     cur = conn.cursor()
-    cur.execute(SCHEMA_SQL)
+    ensure_columns(cur, SCHEMA_SQL)
     conn.commit()
 
 

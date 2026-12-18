@@ -43,7 +43,6 @@ CREATE TABLE IF NOT EXISTS atlas_shopify_scan (
     last_stats JSONB
 );
 INSERT INTO atlas_shopify_scan (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
-ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS web_rank INTEGER;
 """ % START_RANK
 
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -87,9 +86,14 @@ NOT_A_BRAND = re.compile(r"wholesale|distribut|fastener|industrial|spare parts|a
                          r"firearm|ammo|knife|knives|dispensary|liquor|wine|beer|tobacco|casino|bookstore", re.I)
 
 
+WEB_RANK_DDL = "ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS web_rank INTEGER"
+
+
 def ensure_table(conn) -> None:
+    from services.db_ddl import ensure_columns
     cur = conn.cursor()
     cur.execute(DDL)
+    ensure_columns(cur, WEB_RANK_DDL)  # looks the column up first: no pr_brands lock when it exists
     conn.commit()
 
 
