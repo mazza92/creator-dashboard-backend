@@ -165,3 +165,34 @@ class CreatorRequestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FounderAlertTests(unittest.TestCase):
+    """Dec 18 2026: brand requests went unnoticed; the founder gets one email per request (and one on delivery)."""
+
+    REQ = {"id": 9, "brand_name": "Sutrastyle", "brand_website": "https://sutrastyle.com", "email": "ana@sutrastyle.com",
+           "creator_first_name": "Umairat", "creator_username": "umairat", "creator_id": 5276, "collab_type": "paid",
+           "status": "awaiting_confirm", "note": "Could we share our brief?"}
+
+    def test_new_request_awaiting_confirmation(self):
+        from datetime import datetime
+        from services.creator_requests import founder_alert_email
+        subject, html = founder_alert_email({**self.REQ, "created_at": datetime(2026, 12, 9, 15, 28)}, "new", True)
+        self.assertEqual(subject, "New brand request: Sutrastyle -> Umairat (paid UGC), awaiting confirmation")
+        for text in ("ana@sutrastyle.com", "New brand account", "@umairat", "Dec 09, 15:28 UTC",
+                     "hasn&#x27;t received it yet", "https://newcollab.co/kit/umairat"):
+            self.assertIn(text, html)
+
+    def test_delivered_and_confirmed_subjects(self):
+        from services.creator_requests import founder_alert_email
+        self.assertEqual(founder_alert_email({**self.REQ, "status": "sent", "collab_type": "gifted"}, "new")[0],
+                         "New brand request: Sutrastyle -> Umairat (gifted product)")
+        self.assertEqual(founder_alert_email(self.REQ, "confirmed")[0],
+                         "Brand request delivered: Sutrastyle -> Umairat")
+
+    def test_never_raises(self):
+        from unittest import mock
+        from services.creator_requests import founder_alert
+        conn = mock.MagicMock()
+        conn.cursor.side_effect = RuntimeError("db down")
+        founder_alert(conn, 1, "new")  # no exception
