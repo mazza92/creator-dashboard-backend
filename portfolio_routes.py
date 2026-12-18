@@ -1255,7 +1255,7 @@ def log_kit_interaction():
         if not creator_id or not interaction_type:
             return jsonify({'error': 'creator_id and interaction_type required'}), 400
 
-        valid_types = ['portfolio_click', 'share_click', 'social_click', 'contact_click']
+        valid_types = ['portfolio_click', 'share_click', 'social_click', 'contact_click', 'program_click']
         if interaction_type not in valid_types:
             return jsonify({'error': f'Invalid interaction_type. Must be one of: {valid_types}'}), 400
 
