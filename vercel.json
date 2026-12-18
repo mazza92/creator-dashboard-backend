@@ -94,6 +94,10 @@
     {
       "path": "/api/atlas/cron/shopify",
       "schedule": "17,47 * * * *"
+    },
+    {
+      "path": "/api/atlas/cron/publish",
+      "schedule": "38 * * * *"
     }
   ],
   "git": {

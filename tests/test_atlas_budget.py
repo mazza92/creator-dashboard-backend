@@ -48,7 +48,7 @@ class BudgetTests(unittest.TestCase):
 
     def test_publish_share_caps_enrichment(self):
         a = acct(1000)
-        conn = UsageConn({"domain_search@publish": 8})                                    # 8 of ~7.9 share
+        conn = UsageConn({"domain_search@publish": 16})                                   # 16 of ~15.8 share
         self.assertFalse(B.allowed(conn, "domain_search", B.PUBLISH, now=NOW, acct=a))
         self.assertTrue(B.allowed(conn, "domain_search", B.REPLACE, now=NOW, acct=a))
 

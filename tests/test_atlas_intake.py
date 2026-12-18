@@ -232,3 +232,15 @@ class SignalTableBeforeSavepointTests(unittest.TestCase):
             out = I.submit(conn, {"brand_name": "A"}, "meta_ads_library")
         self.assertEqual(out["outcome"], "rejected")
         conn.rollback.assert_called_once()
+
+
+class MarketAndRankTests(unittest.TestCase):
+    """Dec 18 2026: Shopify intake carries where the store sells and its Tranco rank."""
+
+    def test_regions_and_rank_are_kept_and_cleaned(self):
+        from services.atlas.intake import validate
+        item = validate({"brand_name": "Glow", "website": "https://glow.com", "regions": ["UK", " "],
+                         "web_rank": "45000"}, "shopify")
+        self.assertEqual((item["regions"], item["web_rank"]), (["UK"], 45000))
+        bare = validate({"brand_name": "Glow", "regions": "UK", "web_rank": "n/a"}, "shopify")
+        self.assertEqual((bare["regions"], bare["web_rank"]), (None, None))

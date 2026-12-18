@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS brand_sources (
     received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS brand_sources_brand ON brand_sources (brand_id);
+ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS web_rank INTEGER;
 """
 
 
@@ -85,7 +86,24 @@ def validate(item: Dict[str, Any], source: str) -> Dict[str, Any]:
         else _clean(item.get("logo_url"), 1000), "category": (_clean(item.get("category"), 50) or "").lower() or None,
         "source_ref": _clean(item.get("source_ref") or item.get("source_url") or website, 500),
         "idempotency_key": _clean(item.get("idempotency_key"), 200),
+        # Where the brand sells (pr_brands.regions labels) and its Tranco rank, when the source knows them.
+        "regions": _regions(item.get("regions")), "web_rank": _rank(item.get("web_rank")),
     }
+
+
+def _regions(value: Any) -> Optional[List[str]]:
+    if not isinstance(value, (list, tuple)):
+        return None
+    out = [_clean(v, 40) for v in value if _clean(v, 40)]
+    return out or None
+
+
+def _rank(value: Any) -> Optional[int]:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
 
 
 def _seen(cur, key: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -123,7 +141,11 @@ def _insert(cur, item: Dict[str, Any], raw: Dict[str, Any], source: str) -> int:
         "status": "draft", "source": source, "source_url": item["source_ref"],
         "discovered_at": datetime.now(timezone.utc), "verified_contact": False, "accepting_pr": True,
         "micro_friendly": bool(raw.get("micro_friendly")), "notes": _note(item, raw, source),
+        "web_rank": item.get("web_rank"),
     }
+    if item.get("regions"):
+        from psycopg2.extras import Json
+        record["regions"] = Json(item["regions"])
     cols = [k for k, v in record.items() if v is not None]
     cur.execute(f"""INSERT INTO pr_brands ({', '.join(cols)}, created_at, updated_at)
                     VALUES ({', '.join(['%s'] * len(cols))}, NOW(), NOW()) RETURNING id""",

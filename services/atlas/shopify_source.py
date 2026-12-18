@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS atlas_shopify_scan (
     last_stats JSONB
 );
 INSERT INTO atlas_shopify_scan (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS web_rank INTEGER;
 """ % START_RANK
 
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -71,6 +72,17 @@ NICHES = {
     "baby": r"baby|toddler|infant|nursery",
     "pets": r"\bdog\b|\bcat\b|\bpets?\b",
 }
+# Dec 18 2026 quality review: the first 153 Shopify drafts included Pakistani and South African chains and giant
+# retailers (Toys"R"Us, Bodybuilding.com, Vera Bradley) that never answer a creator. Only stores selling in the
+# markets our creators live in are kept, and only below the busiest sites on the web.
+# meta.json country (ISO 3166-1 alpha-2) -> the label pr_brands.regions already uses.
+MARKETS = {"US": "US", "GB": "UK", "CA": "Canada", "AU": "Australia", "NZ": "New Zealand", "IE": "Ireland",
+           "FR": "Europe", "DE": "Europe", "NL": "Europe", "BE": "Europe", "LU": "Europe", "ES": "Europe",
+           "IT": "Europe", "PT": "Europe", "AT": "Europe", "CH": "Europe", "SE": "Europe", "DK": "Europe",
+           "NO": "Europe", "FI": "Europe", "PL": "Europe"}
+# Tranco rank: sites above this are household-name retailers (Toys"R"Us, evo, Bodybuilding.com sit around
+# 5k-20k). They have agencies and in-house teams and don't answer creator pitches.
+BIG_RANK = 20_000
 NOT_A_BRAND = re.compile(r"wholesale|distribut|fastener|industrial|spare parts|auto parts|stamps|vape|e-?liquid|cbd|"
                          r"firearm|ammo|knife|knives|dispensary|liquor|wine|beer|tobacco|casino|bookstore", re.I)
 
@@ -169,7 +181,33 @@ def keep(rec: Dict[str, Any], now: Optional[datetime] = None) -> Tuple[bool, str
         return False, "not a consumer brand for creators"
     if not rec.get("niche"):
         return False, "no creator niche"
+    market = market_problem(rec.get("country"))
+    if market:
+        return False, market
+    if too_big(rec.get("rank")):
+        return False, "large retailer (rarely answers creators)"
     return True, ""
+
+
+def region_of(country: Optional[str]) -> Optional[str]:
+    return MARKETS.get(str(country or "").strip().upper())
+
+
+def market_problem(country: Optional[str]) -> Optional[str]:
+    """None when the store sells in a target market. Pure."""
+    code = str(country or "").strip().upper()
+    if not code:
+        return "store country unknown"
+    if code not in MARKETS:
+        return f"outside target markets ({code})"
+    return None
+
+
+def too_big(rank: Any) -> bool:
+    try:
+        return 0 < int(rank) < BIG_RANK
+    except (TypeError, ValueError):
+        return False
 
 
 def to_intake(rec: Dict[str, Any]) -> Dict[str, Any]:
@@ -180,6 +218,8 @@ def to_intake(rec: Dict[str, Any]) -> Dict[str, Any]:
         "instagram_handle": rec.get("instagram"), "tiktok_handle": rec.get("tiktok"),
         "logo_url": rec.get("logo"), "contact_email": rec.get("email"),
         "source_ref": f"https://{site}", "idempotency_key": f"shopify:{site}",
+        "regions": [region_of(rec.get("country"))] if region_of(rec.get("country")) else None,
+        "web_rank": rec.get("rank"),
     }
 
 
@@ -200,10 +240,34 @@ def _get(session, url: str, timeout: float = 8):
         return None
 
 
-def tranco_slice(start: int, size: int, fetch: Optional[Callable[[], bytes]] = None) -> List[Tuple[int, str]]:
+def tranco_text(fetch: Optional[Callable[[], bytes]] = None) -> str:
     raw = fetch() if fetch else _session().get(TRANCO_URL, timeout=60).content
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        text = z.read(z.namelist()[0]).decode("utf-8", "ignore")
+        return z.read(z.namelist()[0]).decode("utf-8", "ignore")
+
+
+def ranks_for(text: str, domains: List[str]) -> Dict[str, int]:
+    """Tranco rank of each domain (www. ignored); domains not in the list are left out. Pure."""
+    want = {re.sub(r"^www\.", "", d.lower()) for d in domains if d}
+    out: Dict[str, int] = {}
+    if not want:
+        return out
+    for line in text.splitlines():
+        rank_s, _, dom = line.partition(",")
+        dom = re.sub(r"^www\.", "", dom.strip().lower())
+        if dom in want and dom not in out:
+            try:
+                out[dom] = int(rank_s)
+            except ValueError:
+                continue
+            if len(out) == len(want):
+                break
+    return out
+
+
+def tranco_slice(start: int, size: int, fetch: Optional[Callable[[], bytes]] = None,
+                 text: Optional[str] = None) -> List[Tuple[int, str]]:
+    text = text if text is not None else tranco_text(fetch)
     out = []
     for line in text.splitlines():
         rank_s, _, dom = line.partition(",")
@@ -266,6 +330,50 @@ def inspect(domain: str, session=None) -> Optional[Dict[str, Any]]:
 
 # ---------------------------------------------------------------- the run
 
+BACKFILL_PER_RUN = 40
+
+
+def _country(domain: str, session=None) -> Optional[str]:
+    r = _get(session or _session(), f"https://{domain}/meta.json", 6)
+    try:
+        return (r.json().get("country") or None) if r is not None else None
+    except ValueError:
+        return None
+
+
+def backfill_drafts(conn, text: str, limit: int = BACKFILL_PER_RUN,
+                    country_fn: Optional[Callable[[str], Optional[str]]] = None) -> Dict[str, int]:
+    """Shopify drafts stored before the market and size rules (Dec 18 2026) get their Tranco rank and market, so
+    autopublish can apply the same rules to them. 0 means "looked, not in the list"; regions [] means "looked, no
+    country"."""
+    from psycopg2.extras import Json, RealDictCursor
+    from services.atlas.identity import site_key
+
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute("""SELECT id, website, web_rank, regions FROM pr_brands
+                   WHERE source = 'shopify' AND status = 'draft' AND (web_rank IS NULL OR regions IS NULL)
+                   ORDER BY id LIMIT %s""", (limit,))
+    rows = [dict(x) for x in cur.fetchall()]
+    if not rows:
+        return {"checked": 0}
+    doms = {int(x["id"]): (site_key(x["website"]) or "") for x in rows}
+    ranks = ranks_for(text, list(doms.values()))
+    look = country_fn or _country
+    done = 0
+    for row in rows:
+        bid, dom = int(row["id"]), doms[int(row["id"])]
+        rank = row["web_rank"] if row["web_rank"] is not None else ranks.get(dom, 0)
+        regions = row["regions"]
+        if regions is None:
+            label = region_of(look(dom)) if dom else None
+            regions = [label] if label else []
+        conn.cursor().execute("UPDATE pr_brands SET web_rank = %s, regions = %s, updated_at = NOW() WHERE id = %s",
+                              (rank, Json(regions), bid))
+        done += 1
+    conn.commit()
+    return {"checked": done}
+
+
 def _state(conn) -> Dict[str, Any]:
     from psycopg2.extras import RealDictCursor
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -295,9 +403,15 @@ def run(conn, *, batch: int = BATCH, budget_s: float = BUDGET_S, fetch_list: Opt
     if room <= 0:
         return {"skipped": "daily cap reached", "next_rank": state["next_rank"]}
     start = int(state.get("next_rank") or START_RANK)
-    sites = tranco_slice(start, batch, fetch_list)
+    text = tranco_text(fetch_list)
+    try:
+        backfilled = backfill_drafts(conn, text)
+    except Exception as err:  # noqa: BLE001 -- never stop the scan for the backfill
+        conn.rollback()
+        backfilled = {"error": f"{type(err).__name__}: {err}"[:200]}
+    sites = tranco_slice(start, batch, text=text)
     if not sites:
-        start, sites = START_RANK, tranco_slice(START_RANK, batch, fetch_list)  # list done: start over
+        start, sites = START_RANK, tranco_slice(START_RANK, batch, text=text)  # list done: start over
     known = set(known_sites(conn))
     todo = [(r, d) for r, d in sites if (site_key(d) or d) not in known]
     look = inspect_fn or inspect
@@ -316,6 +430,7 @@ def run(conn, *, batch: int = BATCH, budget_s: float = BUDGET_S, fetch_list: Opt
             except Exception:  # noqa: BLE001
                 rec = None
             if rec:
+                rec["rank"] = r
                 found.append(rec)
     except cf.TimeoutError:
         pass  # out of time: what's done is kept, the rest of this slice is picked up next run
@@ -342,7 +457,7 @@ def run(conn, *, batch: int = BATCH, budget_s: float = BUDGET_S, fetch_list: Opt
     next_rank = (start + batch) if finished else (last_rank + 1)
     stats = {"from_rank": start, "next_rank": next_rank, "sites": len(sites), "skipped_known": len(sites) - len(todo),
              "checked": checked, "shopify": len(found), "submitted": submitted, "created": created,
-             "rejected": reasons, "seconds": round(time.time() - started, 1)}
+             "rejected": reasons, "backfilled": backfilled, "seconds": round(time.time() - started, 1)}
     cur = conn.cursor()
     cur.execute("""UPDATE atlas_shopify_scan SET next_rank = %s, checked = checked + %s, shopify = shopify + %s,
                        submitted = submitted + %s, created = created + %s, last_run_at = NOW(), last_stats = %s::jsonb

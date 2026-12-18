@@ -30,7 +30,7 @@ PURPOSES = (SEND, REPLACE, PUBLISH)
 COST = {"verify": 0.5}          # every other kind (domain_search, gig_company, gig_domain) costs 1 credit
 SEND_X = 1.5
 REPLACE_SHARE = 0.25
-PUBLISH_SHARE = 0.15
+PUBLISH_SHARE = 0.30   # Dec 18 2026: 0.15 let ~5 new brands verify a day; sends still go first
 SPARE_UNTIL = 0.85
 CACHE_MINUTES = 30
 

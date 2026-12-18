@@ -68,7 +68,7 @@ _CREATOR_INBOX = re.compile(r"^(pr|press|media|influencers?|creators?|collabs?|c
                             r"partners?|marketing|social|brand|brands|ambassadors?|affiliates?|ugc|community)"
                             r"([._-].*)?$")
 _SERVICE_INBOX = re.compile(r"^(support|customerservice|customer[._-]?service|customercare|customer[._-]?care|"
-                            r"care|help|service|cs|orders?|returns|shipping|billing|noreply|no-reply)([._-].*)?$")
+                            r"care|help|service|cs|orders?|returns|shipping|billing|noreply|no-reply|complaints?)([._-].*)?$")
 _GENERIC_INBOX = re.compile(r"^(info|hello|hi|hey|contact|contactus|contact[._-]?us|enquiries|inquiries|enquiry|"
                             r"inquiry|team|mail|office|general|admin|sales)([._-].*)?$")
 _COMPANY_NAME = re.compile(r"(?i)(\b(co\.?,?\s*ltd|trading co|holdings?|group plc|gmbh|power station|"
