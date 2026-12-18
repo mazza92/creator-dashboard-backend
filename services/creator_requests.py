@@ -147,6 +147,7 @@ def create(conn, *, username: str, email: str, collab_type: str, note: str, veri
         deliver(conn, req, mailer=mailer)
     else:
         (mailer or _send)(email, *confirm_email(req, creator))
+    founder_alert(conn, req_id, "new", new_account=account["new"])
     return {"id": req_id, "token": token, "status": "sent" if verified_by == "google" else "awaiting_confirm",
             "brand_id": account["brand_id"], "user_id": account["user_id"], "new_account": account["new"],
             "creator": {"username": creator["username"], "first_name": creator.get("first_name") or ""}}
@@ -187,6 +188,7 @@ def confirm(conn, token: str, mailer: Optional[Callable] = None,
         conn.commit()
     if req.get("status") != "sent":
         deliver(conn, load(conn, req["id"]), mailer=mailer)
+        founder_alert(conn, req["id"], "confirmed")
     return {"user_id": req["brand_user_id"], "brand_id": req["brand_id"], "request_id": req["id"]}
 
 
@@ -311,6 +313,60 @@ def creator_email(req: Dict[str, Any], brand_name: str, first: str):
 def _wrap(body: str) -> str:
     return ("<div style=\"max-width:560px;margin:0 auto;padding:24px;font-family:-apple-system,Segoe UI,Roboto,"
             "Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#2b2d33\">" + body + "</div>")
+
+
+def founder_alert_email(req: Dict[str, Any], event: str, new_account: Optional[bool] = None):
+    """(subject, html) for the founder: which brand asked which creator for what, when. Pure."""
+    brand = req.get("brand_name") or (req.get("email") or "").split("@")[-1] or "A brand"
+    creator = req.get("creator_first_name") or f"@{req.get('creator_username')}"
+    kind = "paid UGC" if req.get("collab_type") == "paid" else "gifted product"
+    when = req.get("created_at")
+    when_s = when.strftime("%b %d, %H:%M UTC") if hasattr(when, "strftime") else str(when or "")
+    if event == "confirmed":
+        subject = f"Brand request delivered: {brand} -> {creator}"
+        status = "Confirmed by the brand and delivered to the creator just now."
+    elif req.get("status") == "sent":
+        subject = f"New brand request: {brand} -> {creator} ({kind})"
+        status = "Delivered to the creator (brand signed in with Google)."
+    else:
+        subject = f"New brand request: {brand} -> {creator} ({kind}), awaiting confirmation"
+        status = "Waiting for the brand to click the confirmation email. The creator hasn't received it yet."
+    portfolio = f"https://newcollab.co/kit/{req.get('creator_username')}" if req.get("creator_username") else ""
+    rows = [("Brand", f"{brand} ({req.get('brand_website') or 'no website'})"),
+            ("Brand email", req.get("email") or ""),
+            ("Account", "" if new_account is None else ("New brand account" if new_account else "Existing brand account")),
+            ("Creator", f"{creator} (@{req.get('creator_username')}, creator #{req.get('creator_id')})"),
+            ("Portfolio", portfolio), ("Type", kind), ("Sent", when_s), ("Status", status),
+            ("Note", req.get("note") or "")]
+    html = ("<table style=\"font-family:Arial,sans-serif;font-size:14px;border-collapse:collapse\">"
+            + "".join(f"<tr><td style=\"padding:4px 12px 4px 0;color:#666;vertical-align:top\">{escape(k)}</td>"
+                      f"<td style=\"padding:4px 0\">{escape(str(v))}</td></tr>" for k, v in rows if v)
+            + f"</table><p style=\"font-size:12px;color:#888\">Request #{req.get('id')}</p>")
+    return subject, html
+
+
+def founder_alert(conn, req_id: int, event: str, new_account: Optional[bool] = None,
+                  mailer: Optional[Callable] = None) -> None:
+    """Email the founder about a brand request (Dec 18 2026: requests and new brand accounts went unnoticed for
+    weeks). Never raises: the brand's request matters more than the alert."""
+    try:
+        from services.pro_delivery_watch import founder_email
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute("""SELECT r.*, b.name AS brand_name, b.website AS brand_website, c.username AS creator_username,
+                              u.first_name AS creator_first_name
+                       FROM creator_requests r LEFT JOIN brands b ON b.id = r.brand_id
+                       LEFT JOIN creators c ON c.id = r.creator_id LEFT JOIN users u ON u.id = c.user_id
+                       WHERE r.id = %s""", (int(req_id),))
+        row = cur.fetchone()
+        if not row:
+            return
+        (mailer or _send)(founder_email(), *founder_alert_email(dict(row), event, new_account))
+    except Exception as err:  # noqa: BLE001
+        print(f"[creator-request] founder alert skipped for {req_id}: {type(err).__name__}: {err}")
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _send(to: str, subject: str, html: str, reply_to: Optional[str] = None) -> None:
