@@ -41,13 +41,14 @@ CREATE TABLE IF NOT EXISTS brand_sources (
     received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS brand_sources_brand ON brand_sources (brand_id);
-ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS web_rank INTEGER;
 """
 
 
 def ensure_table(conn) -> None:
+    from services.db_ddl import ensure_columns
     cur = conn.cursor()
     cur.execute(DDL)
+    ensure_columns(cur, "ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS web_rank INTEGER")
     conn.commit()
 
 

@@ -56,7 +56,8 @@ def ensure_columns(conn) -> None:
         conn.commit()
         _COLUMNS_READY = True
         return
-    cur.execute("""ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS description_prev TEXT;
+    from services.db_ddl import ensure_columns
+    ensure_columns(cur, """ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS description_prev TEXT;
                    ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS description_rewritten_at TIMESTAMPTZ;
                    ALTER TABLE pr_brands ADD COLUMN IF NOT EXISTS description_rewrite_tried_at TIMESTAMPTZ;""")
     conn.commit()
