@@ -105,21 +105,52 @@ class TestAtlasSources(unittest.TestCase):
                 mock.patch.object(ap, "_record", side_effect=lambda c, b, m, miss: recorded.append((m, miss))), \
                 mock.patch.object(ap, "_publish", side_effect=lambda c, b: published.append(b)), \
                 mock.patch.object(ap, "_tried"), \
+                mock.patch.object(ap, "_find_logo", return_value=None), \
+                mock.patch.object(ap, "_published_today", return_value=0), \
                 mock.patch("services.contact_repair.hunter_verify") as verify:
             out = ap.run(mock.MagicMock())
         verify.assert_not_called()  # already verified: the cohort costs no Hunter credit
         return out, published, recorded
 
-    def test_curated_is_shadow_by_default(self):
+    def test_curated_is_live_by_default_and_can_go_back_to_shadow(self):
+        """Dec 18 2026: curated, Awin and Shopify publish high-confidence drafts; ATLAS_AUTOPUBLISH_SHADOW undoes it."""
         import os
         os.environ.pop("ATLAS_AUTOPUBLISH_LIVE", None)
-        out, published, recorded = self._run({})
-        self.assertEqual(published, [])
-        self.assertEqual(recorded, [("shadow", [])])
+        _out, published, recorded = self._run({"ATLAS_AUTOPUBLISH_SHADOW": ""})
+        self.assertEqual((published, recorded), ([7], [("live", [])]))
+        out, published, recorded = self._run({"ATLAS_AUTOPUBLISH_SHADOW": "curated"})
+        self.assertEqual((published, recorded), ([], [("shadow", [])]))
         self.assertEqual(out["shadow_would_publish"], 1)
 
+    def test_daily_cap_stops_live_publishing(self):
+        with mock.patch.object(ap, "MAX_LIVE_PER_DAY", 0):
+            out, published, _rec = self._run({"ATLAS_AUTOPUBLISH_SHADOW": ""})
+        self.assertEqual((published, out["daily_cap_reached"]), ([], True))
+
+    def test_support_inbox_and_unverified_never_publish(self):
+        _o, published, recorded = self._run({"ATLAS_AUTOPUBLISH_SHADOW": ""},
+                                            brand={**READY, "contact_email": "complaints@curated.co"})
+        self.assertEqual(published, [])
+        self.assertTrue(recorded[0][1][0].startswith("inbox: customer support"))
+
+    def test_precheck_and_inbox_rules(self):
+        self.assertEqual(ap.precheck(READY), [])
+        self.assertEqual(ap.precheck({**READY, "contact_email": "customercare@x.co"})[0][:24], "inbox: customer support ")
+        self.assertEqual(ap.inbox_ready(READY), [])
+        self.assertEqual(ap.inbox_ready({**READY, "email_status": "unverified"}), ["inbox: email status unverified"])
+        self.assertTrue(ap.waiting_on_hunter(ap.inbox_ready({**READY, "email_status": "unverified"}), False))
+
+    def test_shopify_market_and_size(self):
+        shop = {**READY, "source": "shopify", "regions": ["US"], "web_rank": "52000"}
+        self.assertEqual(ap.precheck(shop), [])
+        self.assertEqual(ap.precheck({**shop, "regions": None}), ["shopify: market and size not checked yet"])
+        self.assertEqual(ap.precheck({**shop, "regions": []}), ["shopify: outside target markets"])
+        self.assertEqual(ap.precheck({**shop, "web_rank": "9000"}),
+                         ["shopify: large retailer (rarely answers creators)"])
+        self.assertEqual(ap.precheck({**shop, "web_rank": "0"}), [])  # not in the top 1M: small, fine
+
     def test_switch_to_live(self):
-        out, published, recorded = self._run({"ATLAS_AUTOPUBLISH_LIVE": "curated"})
+        out, published, recorded = self._run({"ATLAS_AUTOPUBLISH_LIVE": "curated", "ATLAS_AUTOPUBLISH_SHADOW": ""})
         self.assertEqual((published, recorded[0][0]), ([7], "live"))
 
     def test_not_ready_records_why(self):

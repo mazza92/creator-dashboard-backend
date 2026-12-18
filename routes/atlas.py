@@ -2,6 +2,7 @@
 
 GET|POST /api/atlas/cron/recompute       cron auth: recompute every brand's level (duplicates, inbox, safety), then
                                          upgrade one support@-only brand's contact (services.atlas.upgrade)
+GET|POST /api/atlas/cron/publish         cron auth: hourly autopublish of high-confidence drafts
 GET      /api/admin/atlas/summary        admin: published brands by level, contact kind, top reasons + examples
 GET      /api/admin/atlas/brand/<id>     admin: one brand's level and reasons
 POST     /api/admin/atlas/recompute      admin: recompute now (after a bulk edit)
@@ -59,6 +60,23 @@ def cron_shopify():
     conn = _conn()
     try:
         return jsonify({"success": True, **json_safe(run(conn))})
+    finally:
+        conn.close()
+
+
+@atlas_bp.route("/api/atlas/cron/publish", methods=["GET", "POST"])
+def cron_publish():
+    """Hourly autopublish (services.brand_autopublish): new brands reach creators through the day, not only in the
+    twice-daily hotlist run. Hunter spend stays inside the "publish" share of the Atlas budget."""
+    from routes.polly import json_safe
+    from services import brand_autopublish
+    from services.admin_auth import cron_request_ok
+
+    if not cron_request_ok():
+        return jsonify({"success": False, "error": "unauthorized"}), 401
+    conn = _conn()
+    try:
+        return jsonify({"success": True, **json_safe(brand_autopublish.run(conn, budget=200.0, others=80))})
     finally:
         conn.close()
 
