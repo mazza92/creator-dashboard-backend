@@ -402,6 +402,8 @@ def lookup(conn, raw_site: str) -> Dict[str, Any]:
         return out
     from services.atlas import shopify_source as sh
     session = sh._session()
+    home = sh._get(session, f"https://{site}/", 8)
+    html = home.text if home is not None else ""
     rec = None
     try:
         rec = sh.inspect(site, session=session)
@@ -426,8 +428,6 @@ def lookup(conn, raw_site: str) -> Dict[str, Any]:
             out["products"] = []
         out.setdefault("source", "shopify")
     if not out.get("name") or not out.get("logo_url"):
-        page = sh._get(session, f"https://{site}/", 6)
-        html = page.text if page is not None else ""
         if not out.get("name"):
             m = re.search(r'<meta[^>]+property=["\']og:site_name["\'][^>]+content=["\']([^"\']{2,80})', html, re.I) \
                 or re.search(r"<title>([^<]{2,80})</title>", html, re.I)
@@ -444,8 +444,46 @@ def lookup(conn, raw_site: str) -> Dict[str, Any]:
         out.setdefault("source", "page")
     if not out.get("source") == "atlas" or not out.get("logo_url"):
         out["logo_url"] = best_logo(site, out.get("logo_url"))
+    apply_ai(out, ai_profile(site, html, out.get("products")))
     out["description"] = _text(out.get("description"), 300)
     return out
+
+
+def ai_profile(site: str, html: str, products: Optional[List[Dict[str, Any]]]) -> Optional[Dict[str, Any]]:
+    """Gemini reads the site (services.brand_program_scanner). Dec 18 2026: copying the page's meta description and
+    a keyword category gave 'Film headshot telling about your UGC journey' / 'Tech' for newcollab.co."""
+    try:
+        from services import brand_program_scanner as scanner
+        return scanner.scan(scanner.evidence(site, html=html or None, products=products))
+    except Exception as err:  # noqa: BLE001
+        print(f"[creator-programs] AI scan failed for {site}: {err}")
+        return None
+
+
+def apply_ai(out: Dict[str, Any], prof: Optional[Dict[str, Any]]) -> None:
+    """Gemini's read wins over scraped guesses for name, category and description; handles and markets only fill
+    blanks; its product names pre-fill the product field when the store gave no catalogue. Pure."""
+    if not prof:
+        return
+    from services.brand_program_scanner import CATEGORIES
+    if prof.get("name"):
+        out["name"] = _text(prof["name"], 120)
+    if prof.get("is_consumer_brand") is False:
+        out["category"] = "Other"
+    elif prof.get("category") in CATEGORIES and prof.get("category_confidence") in ("high", "medium"):
+        out["category"] = prof["category"]
+    if prof.get("description"):
+        out["description"] = _text(prof["description"], 300)
+    for key in ("instagram", "tiktok"):
+        if not out.get(key) and prof.get(key):
+            out[key] = _handle(prof[key])
+    markets = [m for m in (prof.get("markets") or []) if m]
+    if markets and not out.get("country"):
+        out["country"] = markets[0]
+    names = [_text(p, 80) for p in (prof.get("products") or []) if _text(p, 80)]
+    if names and not out.get("products"):
+        out["hero_product"] = names[0]
+    out["ai"] = True
 
 
 def best_logo(site: str, scraped: Optional[str]) -> str:
