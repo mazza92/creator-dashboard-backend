@@ -86,3 +86,71 @@ class Flow(unittest.TestCase):
         with self.assertRaises(cp.ProgramError) as ctx:
             cp.add_invites(self.conn, "nope", ["x"])
         self.assertEqual(ctx.exception.status, 404)
+
+
+class AiScan(unittest.TestCase):
+    """Dec 18 2026: the scan copied newcollab.co's stale meta description and guessed 'Tech'. Gemini's read wins."""
+
+    PROF = {"name": "Glossy Pops", "category": "Beauty", "category_confidence": "high", "is_consumer_brand": True,
+            "description": "Glossy Pops makes juicy lip glosses for everyday shine.", "instagram": "glossypops",
+            "tiktok": None, "products": ["Juicy Gloss Trio", "Plump Lip Oil"], "markets": ["US"]}
+
+    def test_ai_read_overrides_scraped_guesses(self):
+        out = {"name": "Shop Glossy Pops | Lip Gloss", "category": "Tech",
+               "description": "Film headshot telling about your UGC journey", "instagram": "", "products": []}
+        cp.apply_ai(out, self.PROF)
+        self.assertEqual((out["name"], out["category"], out["description"]),
+                         ("Glossy Pops", "Beauty", self.PROF["description"]))
+        self.assertEqual((out["instagram"], out["hero_product"], out["country"], out["ai"]),
+                         ("@glossypops", "Juicy Gloss Trio", "US", True))
+
+    def test_low_confidence_keeps_category_and_b2b_is_other(self):
+        out = {"category": "Beauty", "products": [{"title": "x"}]}
+        cp.apply_ai(out, {**self.PROF, "category_confidence": "low"})
+        self.assertEqual(out["category"], "Beauty")
+        self.assertNotIn("hero_product", out)  # real store products already there
+        out = {"category": "Tech"}
+        cp.apply_ai(out, {**self.PROF, "is_consumer_brand": False})
+        self.assertEqual(out["category"], "Other")
+
+    def test_no_read_changes_nothing(self):
+        out = {"category": "Beauty"}
+        cp.apply_ai(out, None)
+        self.assertEqual(out, {"category": "Beauty"})
+
+    def test_lookup_uses_the_scanner(self):
+        with mock.patch.object(cp, "_from_atlas", return_value=None), \
+                mock.patch.object(cp, "public_host", return_value=True), \
+                mock.patch("services.atlas.shopify_source.inspect", return_value=None), \
+                mock.patch("services.atlas.shopify_source._get", return_value=None), \
+                mock.patch.object(cp, "best_logo", return_value=""), \
+                mock.patch.object(cp, "ai_profile", return_value=self.PROF):
+            out = cp.lookup(mock.MagicMock(), "glossypops.com")
+        self.assertEqual((out["category"], out["description"]), ("Beauty", self.PROF["description"]))
+
+
+class Scanner(unittest.TestCase):
+    def test_evidence_from_html(self):
+        from services import brand_program_scanner as sc
+        html = ("<html><head><title>Glossy Pops | Lip Gloss</title><meta name='description' content='Juicy glosses'>"
+                "<script>var x=1</script></head><body><h1>Juicy Gloss Trio</h1>" + "<p>Shine all day.</p>" * 60
+                + "<a href='https://instagram.com/glossypops'>IG</a><a href='https://www.tiktok.com/@glossypops'>TT</a>"
+                "</body></html>")
+        ev = sc.evidence("glossypops.com", html=html, products=[{"title": "Juicy Gloss Trio"}])
+        self.assertEqual(ev["socials"], {"instagram": "glossypops", "tiktok": "glossypops"})
+        self.assertEqual(ev["meta"]["title"], "Glossy Pops | Lip Gloss")
+        self.assertNotIn("var x", ev["text"])
+        self.assertEqual(ev["products"], ["Juicy Gloss Trio"])
+
+    def test_scan_parses_gemini_json_and_never_raises(self):
+        from services import brand_program_scanner as sc
+        ev = {"website": "glossypops.com", "meta": {"title": "Glossy Pops"}, "text": "x" * 200, "products": []}
+        ok = mock.MagicMock()
+        ok.json.return_value = {"candidates": [{"content": {"parts": [{"text": '{"name": "Glossy Pops"}'}]}}]}
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"}), mock.patch("requests.post", return_value=ok), \
+                mock.patch("services.gemini_usage.record_gemini_usage"):
+            self.assertEqual(sc.scan(ev), {"name": "Glossy Pops"})
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"}), mock.patch("requests.post", side_effect=OSError("down")):
+            self.assertIsNone(sc.scan(ev))
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
+            self.assertIsNone(sc.scan(ev))
