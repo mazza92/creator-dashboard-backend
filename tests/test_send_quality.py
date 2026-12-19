@@ -73,3 +73,18 @@ class GigTitles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_fix_greeting_rewrites_other_brand_and_own_name_only():
+    from services.send_quality import fix_greeting
+    assert fix_greeting("Hi Chomps Team,\n\nHope you are well.", "etee") == "Hi etee team,\n\nHope you are well."
+    assert fix_greeting("Hey Jill,\nIdea", "fLASH Cosmetics", "Jill") == "Hey fLASH Cosmetics team,\nIdea"
+    for body in ("Hi etee team,\nx", "Hi there,\nx", "Hi Sarah,\nx", "Hello Team,\nx", "No greeting here"):
+        assert fix_greeting(body, "etee", "Jill") == body
+    assert fix_greeting("Hi Glow team,\nx", "Glow Recipe (US)") == "Hi Glow team,\nx"
+
+
+def test_plain_hi_team_is_not_a_wrong_brand():
+    from services.send_quality import check
+    item = {"brand_name": "etee", "body": "Hi Team,\nx", "subject": "x", "to_email": "a@etee.com"}
+    assert check(item)["holds"] == []

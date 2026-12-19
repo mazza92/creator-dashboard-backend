@@ -824,6 +824,9 @@ def _quality_check(conn, item: Dict[str, Any]) -> Dict[str, Any]:
         off = _off_niche_hold(conn, item)
         if off:
             out["holds"] = list(out.get("holds") or []) + [off]
+        mismatch = _brand_mismatch_hold(conn, item)
+        if mismatch:
+            out["holds"] = list(out.get("holds") or []) + [mismatch]
         return out
     except Exception as err:  # noqa: BLE001
         print(f"[Polly autopilot] quality check skipped for item {item.get('id')}: {err}")
@@ -832,6 +835,20 @@ def _quality_check(conn, item: Dict[str, Any]) -> Dict[str, Any]:
         except Exception:
             pass
         return {"subject": item.get("subject"), "body": item.get("body"), "fixes": [], "holds": []}
+
+
+def _brand_mismatch_hold(conn, item: Dict[str, Any]) -> Optional[str]:
+    """'brand_mismatch:<domain>' when the brand's name doesn't belong to its website or the inbox we'd send to
+    (a "Hi SHEIN team" pitch landing at masonhome.in). Nothing for the creator to fix: skipped quietly."""
+    from services.brand_identity import name_matches_site
+
+    cur = _cursor(conn)
+    cur.execute("SELECT website, description FROM pr_brands WHERE id = %s", (item.get("brand_id"),))
+    row = cur.fetchone() or {}
+    name = item.get("brand_name") or ""
+    if name_matches_site(name, row.get("website"), row.get("description"), item.get("to_email")):
+        return None
+    return f"brand_mismatch:{str(item.get('to_email') or '').split('@')[-1]}"[:120]
 
 
 def _off_niche_hold(conn, item: Dict[str, Any]) -> Optional[str]:
@@ -1334,7 +1351,7 @@ def run_autopilot(
         # Content gate (services.send_quality): nothing broken reaches a brand. Mechanical fixes are applied;
         # anything else holds the pitch and tells the creator what to change (once per run).
         quality = _quality_check(conn, item)
-        off_niche = [h for h in quality["holds"] if h.startswith("off_niche:")]
+        off_niche = [h for h in quality["holds"] if h.startswith(("off_niche:", "brand_mismatch:"))]
         if off_niche:
             # Wrong niche for this creator (matching guard): skip quietly, nothing for them to fix.
             _set(conn, item["id"], status="skipped", error=off_niche[0][:120])

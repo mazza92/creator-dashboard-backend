@@ -2660,6 +2660,9 @@ def _gmail_send_flow(load_items, store_items, usage_event, missing_error):
                     from services.kit_view_tracking import track_kit_links
                     from services.polly import drop_location_placeholder
                     item["body"] = drop_location_placeholder(item.get("body") or "")
+                    from services.send_quality import fix_greeting
+                    item["body"] = fix_greeting(item["body"], name if name != "the brand" else "",
+                                                creator.get("first_name") or "")
                     from services.kit_guard import with_kit
                     item["body"] = track_kit_links(with_kit(conn, creator_id, item.get("body") or ""), creator_id,
                                                    item.get("brand_id"))

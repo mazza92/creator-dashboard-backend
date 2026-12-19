@@ -137,7 +137,15 @@ def publish_ready(gate: Dict[str, Any], brand: Dict[str, Any]) -> List[str]:
         missing.append("logo: missing")
     if not has_description(brand.get("description")):
         missing.append("description: missing or too short")
+    missing += identity_problems(brand)
     return missing
+
+
+def identity_problems(brand: Dict[str, Any]) -> List[str]:
+    """The name must belong to the website: intake once stored "SHEIN" with masonhome.in (Dec 2026). Pure."""
+    from services.brand_identity import mismatch_reason
+    reason = mismatch_reason(brand)
+    return [reason] if reason else []
 
 
 _DRAFT_COLS = """id, brand_name, website, contact_email, email_status, email_bounce_count, logo_url, description,
@@ -233,6 +241,7 @@ def atlas_ready(brand: Dict[str, Any], stored_level: Optional[Dict[str, Any]] = 
         missing.append("logo: missing")
     if not has_description(brand.get("description")):
         missing.append("description: missing or too short")
+    missing += identity_problems(brand)
     return missing
 
 
