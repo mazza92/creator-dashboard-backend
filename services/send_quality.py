@@ -54,6 +54,25 @@ def greeting_name(body: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def fix_greeting(body: str, brand: str, creator_first: str = "") -> str:
+    """A pitch the creator sends by hand that opens with another brand ("Hi Chomps Team," to etee) or their own
+    name: the greeting is rewritten to "Hi {brand} team," and the rest is left exactly as written (Dec 2026)."""
+    body = str(body or "")
+    m = GREETING.match(body)
+    brand = re.sub(r"\s*\((?:US|UK|EU|CA|AU|USA|Global|International)\)\s*$", "", str(brand or ""), flags=re.I).strip()
+    if not m or not brand:
+        return body
+    greet = m.group(1).strip()
+    bare = re.sub(r"(?i)\s+team$", "", greet).strip()
+    first = _norm(creator_first)
+    wrong_brand = bool(re.search(r"(?i)\bteam$", greet)) and _norm(bare) not in GENERIC_GREETING | {""} \
+        and not _names_brand(bare, brand)
+    own_name = bool(first) and _norm(bare) == first and not _names_brand(bare, brand)
+    if not (wrong_brand or own_name):
+        return body
+    return body[:m.start(1)] + f"{brand} team" + body[m.end(1):]
+
+
 def check(item: Dict[str, Any], *, creator_first: str = "", other_brands: Iterable[str] = ()) -> Dict[str, Any]:
     """{'subject', 'body', 'fixes': [...], 'holds': [...]} for one queued pitch."""
     subject = str(item.get("subject") or "")
@@ -79,7 +98,8 @@ def check(item: Dict[str, Any], *, creator_first: str = "", other_brands: Iterab
         bare = re.sub(r"(?i)\s+team$", "", greet).strip()
         if first and _norm(bare) == first and not _names_brand(bare, brand):
             holds.append(f"greets_creator:{greet}")
-        elif re.search(r"(?i)\bteam$", greet) and not _names_brand(bare, brand):
+        elif re.search(r"(?i)\bteam$", greet) and _norm(bare) not in GENERIC_GREETING | {""} \
+                and not _names_brand(bare, brand):
             holds.append(f"greets_other_brand:{greet}")
         elif g in GENERIC_GREETING:
             pass
